@@ -1,0 +1,68 @@
+Lucky's POE2 Utility Tools
+A small always-on-top overlay for Path of Exile 2 with two read-only tools:
+
+Exchange: reads the Currency Exchange with OCR when you press a hotkey, keeps each rate for a few minutes, and shows the best currency loop and its margin.
+Logbook: reads the Island Rumours on the Uncharted Waters panel, fixes OCR typos against a known list, grades each rumour S to F, and logs every new book once per section.
+Read-only. It only takes screenshots and reads them. It never clicks, types, or sends any input to the game. You make every trade and move every book yourself.
+
+Not affiliated with or endorsed by Grinding Gear Games. Use at your own risk.
+
+Setup
+Install Python 3.12 or newer from python.org. Tick "Add python.exe to PATH".
+Double-click setup.bat.
+Double-click run.bat. (run_debug.bat does the same with a console that shows errors.)
+Play in windowed or borderless windowed mode. A screenshot of a fullscreen game can come out black.
+
+The window
+Drag it by the top bar. It remembers where you left it.
+Exchange and Logbook switch views. Pressing a tool's hotkey also switches to it.
+The arrow expands the window to show the full tables. The gear opens Settings. The X closes the app.
+The coloured word in the top bar tells you what just happened: READ 0:04, NO READ, NEW BOOK, SEEN BEFORE, NO PANEL, LOADING OCR.
+Exchange
+Open the Currency Exchange and load a pair, for example I Want: Exalted Orb, I Have: Divine Orb. Leave the quantity boxes empty.
+Press F8. The first read scans the whole screen and remembers where the window is. Later reads are faster.
+Load the next pair of the loop and press F8 again. Until the loop is complete, the window tells you which pair to read next, such as 2/3  Next: read Reaver Catalyst > Divine.
+Once every leg is read, the big number is the margin of the best loop. A bar shows how long each rate stays fresh (3 minutes by default).
+Each direction is its own market: Divine to Exalted and Exalted to Divine must be read separately. Rates show the side that equals 1, for example 1 Divine = 244 Exalted or 40 Exalted = 1 Reaver Catalyst.
+
+The margin uses the market ratio. Orders at that ratio may fill only in part, so check the first trade of a run before committing more.
+
+Key	Action
+F8	read the pair on screen
+F9	clear stored rates
+F10	recalibrate (after moving the game window or changing resolution)
+Logbook
+Hover a logbook, or move it in your inventory, so the Uncharted Waters panel shows its Island Rumours. The panel can be anywhere on screen.
+Press F7 to read it, or F6 to read automatically while you shuffle books. Auto read turns itself off after 5 idle minutes to save CPU.
+The big badge is the best grade in that book. Each rumour shows its grade and island. A book whose rumours you already saw in this section shows SEEN BEFORE and is not logged again.
+Press F5 to start a new section (a new batch of books).
+Every new book is appended to data/rumours_log.csv.
+
+Grades are a community consensus from December 2026 (novatus9 cheatsheet, AOEAH, poe2mt, ConquestCapped and Exile Codex). To change a grade or add a rumour, use Settings, Edit grades, and write entries like:
+
+{ "Sulphite": "S Scorched Cay (rarity)", "New rumour text": "B Some Island" }
+Key	Action
+F7	read once
+F6	auto read on or off
+F5	new section
+Settings
+Changes save as soon as you make them. You can rebind every hotkey: click the key, then press the new one (Esc cancels). Exchange and Logbook can share keys, for example F8 to read in both: a shared key acts on the view that is on screen. Hotkeys are not blocked from the game, so pick keys the game does not use.
+
+Updates
+At startup the app asks GitHub whether a newer version tag exists. If one does, the bottom bar shows update x.y.z available. Click it, or open Settings, then Update now and Restart now. Your data folder (settings, grades, logs) is kept. You can turn the startup check off in Settings, and use Check now whenever you like.
+
+The check only requests the public list of version tags from api.github.com. Nothing about you or your PC is sent.
+
+Everything lives in the data folder next to the program: config.json, rumours.json, rumours_log.csv, and error.log if something goes wrong. If the older PoE2 CX Watch or PoE2 Logbook Watch folders sit next to this one, their settings and grades are imported on first run.
+
+Testing without the game
+py -3 -m luckys_tools --demo                  sample data, no hotkeys
+py -3 -m luckys_tools --demo --expanded --logbook
+py -3 -m luckys_tools --test-exchange shot.png
+py -3 -m luckys_tools --test-logbook shot.png
+How it works
+Python with tkinter for the window, mss for screenshots, RapidOCR (ONNX Runtime) for text recognition, and pynput for global hotkeys. All processing happens on your PC. The only network request is the optional update check.
+
+License
+MIT. See LICENSE.
+
