@@ -1,0 +1,212 @@
+"""Shared pieces: paths, config, JSON files, screen capture and OCR."""
+
+import ctypes
+import json
+import re
+import sys
+from pathlib import Path
+
+APP_DIR = Path(__file__).resolve().parent.parent
+DATA_DIR = APP_DIR / "data"
+CONFIG_PATH = DATA_DIR / "config.json"
+RUMOURS_PATH = DATA_DIR / "rumours.json"
+LOG_PATH = DATA_DIR / "rumours_log.csv"
+
+# The two older tools, if they sit next to this folder.
+OLD_CX_CONFIG = APP_DIR.parent / "poe2-cx-watch" / "config.json"
+OLD_LB_DIR = APP_DIR.parent / "poe2-logbook-watch"
+
+DEFAULT_CONFIG = {
+    # general
+    "monitor": 1,
+    "always_on_top": True,
+    "opacity": 0.95,
+    "expanded": False,
+    "window_x": 40,
+    "window_y": 40,
+    # exchange
+    "max_age_seconds": 180,
+    "alert_margin_pct": 2.0,
+    "alert_sound": False,
+    "max_loop_length": 4,
+    "region": None,
+    # logbook
+    "auto_interval_seconds": 1.5,
+    "auto_off_minutes": 5,
+    # updates
+    "check_updates": True,
+    # hotkeys, pynput format: "<f8>", "<ctrl>+<alt>+r"
+    "hotkeys": {
+        "cx_read": "<f8>",
+        "cx_clear": "<f9>",
+        "cx_calibrate": "<f10>",
+        "lb_read": "<f7>",
+        "lb_auto": "<f6>",
+        "lb_reset": "<f5>",
+    },
+}
+
+HOTKEY_LABELS = {
+    "cx_read": "Exchange: read pair",
+    "cx_clear": "Exchange: clear rates",
+    "cx_calibrate": "Exchange: recalibrate",
+    "lb_read": "Logbook: read",
+    "lb_auto": "Logbook: auto read on/off",
+    "lb_reset": "Logbook: new section",
+}
+
+
+# ---------------------------------------------------------------- files
+
+def load_json(path, default):
+    if path.exists():
+        try:
+            return json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            pass
+    return default
+
+
+def save_json(path, data):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+    tmp.replace(path)
+
+
+def migrate_old_config():
+    """Pull settings from PoE2 CX Watch and PoE2 Logbook Watch, if present."""
+    cfg = {"hotkeys": {}}
+    old = load_json(OLD_CX_CONFIG, {})
+    for k in ("max_age_seconds", "alert_margin_pct", "max_loop_length", "region"):
+        if k in old:
+            cfg[k] = old[k]
+    for src, dst in (("hotkey_read", "cx_read"), ("hotkey_clear", "cx_clear"),
+                     ("hotkey_calibrate", "cx_calibrate")):
+        if src in old:
+            cfg["hotkeys"][dst] = old[src]
+    old = load_json(OLD_LB_DIR / "config.json", {})
+    for k in ("auto_interval_seconds", "monitor"):
+        if k in old:
+            cfg[k] = old[k]
+    for src, dst in (("hotkey_read", "lb_read"), ("hotkey_auto", "lb_auto"),
+                     ("hotkey_reset", "lb_reset")):
+        if src in old:
+            cfg["hotkeys"][dst] = old[src]
+    if not RUMOURS_PATH.exists() and (OLD_LB_DIR / "rumours.json").exists():
+        save_json(RUMOURS_PATH, load_json(OLD_LB_DIR / "rumours.json", {}))
+    if not cfg["hotkeys"]:
+        del cfg["hotkeys"]
+    return cfg
+
+
+def load_config():
+    cfg = json.loads(json.dumps(DEFAULT_CONFIG))     # deep copy
+    first_run = not CONFIG_PATH.exists()
+    saved = migrate_old_config() if first_run else load_json(CONFIG_PATH, {})
+    hotkeys = saved.pop("hotkeys", {}) if isinstance(saved, dict) else {}
+    if isinstance(saved, dict):
+        cfg.update({k: v for k, v in saved.items() if k in cfg})
+    cfg["hotkeys"].update({k: v for k, v in hotkeys.items() if k in cfg["hotkeys"]})
+    save_json(CONFIG_PATH, cfg)
+    return cfg
+
+
+def save_config(cfg):
+    save_json(CONFIG_PATH, cfg)
+
+
+def hotkey_conflicts(hotkeys):
+    """Return {key: [actions]} for keys bound twice within the same tool.
+
+    Exchange and Logbook may share keys: a shared key acts on the view that
+    is on screen.
+    """
+    seen = {}
+    for action, key in hotkeys.items():
+        seen.setdefault((action[:2], key.lower()), []).append(action)
+    out = {}
+    for (_tool, key), actions in seen.items():
+        if len(actions) > 1:
+            out.setdefault(key, []).extend(actions)
+    return out
+
+
+def resolve_hotkey(hotkeys, key, view):
+    """Which action a pressed key runs. Prefers the tool on screen."""
+    actions = [a for a, k in hotkeys.items() if k.lower() == key.lower()]
+    for a in actions:
+        if a.startswith(view):
+            return a
+    return actions[0] if actions else None
+
+
+def hotkey_label(key):
+    """'<ctrl>+<f8>' -> 'Ctrl+F8'."""
+    parts = []
+    for p in key.split("+"):
+        p = p.strip("<>")
+        parts.append(p.upper() if len(p) <= 3 else p.capitalize())
+    return "+".join(parts)
+
+
+# ---------------------------------------------------------------- screen
+
+def dpi_aware():
+    try:
+        ctypes.windll.shcore.SetProcessDpiAwareness(2)
+    except Exception:
+        pass
+
+
+def capture(monitor=1, region=None):
+    """Screenshot a monitor or a region. Returns (RGB array, area dict)."""
+    import mss
+    import numpy as np
+    with mss.mss() as sct:
+        mons = sct.monitors
+        mon = mons[monitor] if 0 < monitor < len(mons) else mons[1]
+        area = region or {"left": mon["left"], "top": mon["top"],
+                          "width": mon["width"], "height": mon["height"]}
+        shot = sct.grab(area)
+        img = np.array(shot)[:, :, :3][:, :, ::-1]
+    return img, area
+
+
+_ocr_engine = None
+
+
+def ocr_ready():
+    return _ocr_engine is not None
+
+
+def ocr_boxes(img):
+    """Return a list of dicts: text, x0, y0, x1, y1, xc, yc."""
+    global _ocr_engine
+    if _ocr_engine is None:
+        from rapidocr_onnxruntime import RapidOCR
+        _ocr_engine = RapidOCR()
+    result, _ = _ocr_engine(img)
+    boxes = []
+    for pts, text, _score in result or []:
+        xs = [p[0] for p in pts]
+        ys = [p[1] for p in pts]
+        x0, x1, y0, y1 = min(xs), max(xs), min(ys), max(ys)
+        boxes.append({"text": text.strip(), "x0": x0, "y0": y0, "x1": x1,
+                      "y1": y1, "xc": (x0 + x1) / 2, "yc": (y0 + y1) / 2})
+    return boxes
+
+
+def norm(text):
+    """Letters only, lower case. OCR noise in spaces and punctuation drops out."""
+    return re.sub(r"[^a-z]", "", text.lower())
+
+
+def load_image(path):
+    import numpy as np
+    from PIL import Image
+    return np.array(Image.open(path).convert("RGB"))
+
+
+def is_windows():
+    return sys.platform.startswith("win")

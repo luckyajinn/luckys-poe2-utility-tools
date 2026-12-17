@@ -1,0 +1,44 @@
+"""Start Lucky's POE2 Utility Tools.
+
+  python -m luckys_tools                      start the overlay
+  python -m luckys_tools --demo               start with sample data, no hotkeys
+  python -m luckys_tools --test-exchange IMG  read a Currency Exchange screenshot
+  python -m luckys_tools --test-logbook IMG   read an Island Rumours screenshot
+"""
+
+import json
+import sys
+
+
+def main(argv):
+    if len(argv) == 2 and argv[0] in ("--test-exchange", "--test-logbook"):
+        from .core import load_image, ocr_boxes
+        boxes = ocr_boxes(load_image(argv[1]))
+        if argv[0] == "--test-exchange":
+            from .exchange import parse_exchange, region_from_boxes
+            print(json.dumps(parse_exchange(boxes), indent=2))
+            print("region:", region_from_boxes(boxes))
+        else:
+            from .logbook import load_rumours, match_rumour, parse_panel
+            panel = parse_panel(boxes)
+            rumours = load_rumours()
+            panel["matched"] = [match_rumour(r, rumours) for r in panel["rumours"]]
+            print(json.dumps(panel, indent=2))
+        return 0
+
+    from .core import dpi_aware, load_config
+    from .logbook import load_rumours
+    from .ui import App
+    dpi_aware()
+    demo = "--demo" in argv
+    cfg = load_config()
+    app = App(cfg, load_rumours(), demo=demo)
+    if demo:
+        from .demo import fill
+        fill(app, argv)
+    app.run()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

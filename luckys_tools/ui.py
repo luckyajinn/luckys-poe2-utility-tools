@@ -1,0 +1,1033 @@
+"""The window: a small always-on-top overlay with an Exchange and a Logbook view.
+
+Global hotkeys only read the screen. Nothing here clicks, types or sends any
+input to the game.
+"""
+
+import os
+import queue
+import subprocess
+import sys
+import threading
+import time
+import tkinter as tk
+
+from . import __version__
+from .core import (DATA_DIR, HOTKEY_LABELS, RUMOURS_PATH, capture, hotkey_conflicts,
+                   hotkey_label, is_windows, resolve_hotkey, ocr_boxes, ocr_ready, save_config)
+from .exchange import (ExchangeState, clock, fmt_num, parse_exchange, rate_text,
+                       region_from_boxes, route_text, short)
+from .logbook import LogbookState, parse_panel
+
+# ---------------------------------------------------------------- theme
+
+BG = "#121110"
+PANEL = "#1b1917"
+HEAD = "#17150f"
+LINE = "#2e2a26"
+TEXT = "#e6dfd3"
+DIM = "#9a9184"
+FAINT = "#5f5850"
+GOLD = "#c8a46a"
+GOOD = "#6fbf73"
+BAD = "#d06a5f"
+AMBER = "#d9a441"
+TRACK = "#2a2622"
+GRADE_COLORS = {"S": "#e0b44c", "A": "#7fb46a", "B": "#5f9fc9", "C": "#9a8fc4",
+                "D": "#a08a6e", "F": "#8a5a55", None: "#4a443e"}
+
+UI_FONT = "Segoe UI" if is_windows() else "DejaVu Sans"
+MONO = "Consolas" if is_windows() else "DejaVu Sans Mono"
+
+GRADE_SOURCE = ("Community grades, December 2026: novatus9 cheatsheet, AOEAH, "
+                "poe2mt, ConquestCapped and Exile Codex.")
+
+BASE_WIDTH = 380
+
+
+def font(size, weight="normal"):
+    return (UI_FONT, size, weight)
+
+
+# ---------------------------------------------------------------- small widgets
+
+class Bar:
+    """A thin time-left bar on a Canvas."""
+
+    def __init__(self, parent, scale, bg):
+        self.w = int(64 * scale)
+        self.h = max(3, int(5 * scale))
+        self.c = tk.Canvas(parent, width=self.w, height=self.h, bg=bg,
+                           highlightthickness=0, bd=0)
+        self.c.create_rectangle(0, 0, self.w, self.h, fill=TRACK, width=0)
+        self.fill = self.c.create_rectangle(0, 0, 0, self.h, fill=GOOD, width=0)
+
+    def set(self, frac):
+        frac = max(0.0, min(1.0, frac))
+        color = GOOD if frac > 0.33 else AMBER
+        self.c.coords(self.fill, 0, 0, int(self.w * frac), self.h)
+        self.c.itemconfig(self.fill, fill=color)
+
+
+def badge(parent, grade, big=False, dim=False):
+    color = GRADE_COLORS.get(grade, GRADE_COLORS[None])
+    if dim:
+        color = "#4a443e"
+    if big:
+        return tk.Label(parent, text=grade or "?", bg=color, fg="#141210",
+                        font=font(30, "bold"), width=2, pady=2)
+    return tk.Label(parent, text=grade or "?", bg=color, fg="#141210",
+                    font=font(9, "bold"), width=2)
+
+
+def clear(frame):
+    for w in frame.winfo_children():
+        w.destroy()
+
+
+# ---------------------------------------------------------------- app
+
+class App:
+    def __init__(self, cfg, rumours, demo=False):
+        self.cfg = cfg
+        self.demo = demo
+        self.cx = ExchangeState(cfg)
+        self.lb = LogbookState(cfg, rumours)
+        self.events = queue.Queue()
+        self.busy = None              # "cx" or "lb" while a read runs
+        self.busy_action = None
+        self.pending = None           # a read asked for while busy
+        self.last_auto = 0.0
+        self.view = "cx"
+        self.flash_until = 0.0
+        self.alert_until = 0.0
+        self.hotkeys = None
+        self.rebinding = False
+        self.settings_win = None
+        self.sig = {}                 # last drawn structure per area
+        self.live = []                # callables that refresh time-based widgets
+
+        self.root = tk.Tk()
+        self.root.title("Lucky's POE2 Utility Tools")
+        self.root.configure(bg=BG)
+        self.root.report_callback_exception = self.report_error
+        self.scale = max(1.0, self.root.winfo_fpixels("1i") / 96.0)
+        self.width = int(BASE_WIDTH * self.scale)
+        self.wrap = self.width - int(40 * self.scale)
+        self.apply_window_settings()
+        self.root.overrideredirect(True)
+        self.root.geometry(f"+{int(cfg['window_x'])}+{int(cfg['window_y'])}")
+
+        outer = tk.Frame(self.root, bg=LINE, padx=1, pady=1)
+        outer.pack(fill="both", expand=True)
+        self.shell = tk.Frame(outer, bg=BG)
+        self.shell.pack(fill="both", expand=True)
+        tk.Frame(self.shell, bg=BG, width=self.width, height=0).pack()   # width strut
+
+        self.build_header()
+        self.body = tk.Frame(self.shell, bg=BG)
+        self.body.pack(fill="both", expand=True)
+        self.hero = tk.Frame(self.body, bg=PANEL)
+        self.hero.pack(fill="x", padx=self.px(8), pady=(self.px(8), 0))
+        self.sub = tk.Frame(self.body, bg=BG)
+        self.sub.pack(fill="x", padx=self.px(8))
+        self.more = tk.Frame(self.body, bg=BG)
+        self.more.pack(fill="x", padx=self.px(8))
+        self.build_footer()
+
+        self.update = None            # newer release, if one was found
+        if not demo:
+            self.start_hotkeys()
+            threading.Thread(target=self.preload_ocr, daemon=True).start()
+            if cfg.get("check_updates", True):
+                threading.Thread(target=self.check_updates, daemon=True).start()
+        self.root.after(100, self.tick)
+
+    # ------------------------------------------------------------ helpers
+
+    def px(self, n):
+        return int(n * self.scale)
+
+    def report_error(self, exc, val, tb):
+        import traceback
+        text = "".join(traceback.format_exception(exc, val, tb))
+        try:
+            DATA_DIR.mkdir(parents=True, exist_ok=True)
+            with (DATA_DIR / "error.log").open("a", encoding="utf-8") as f:
+                f.write(time.strftime("%Y-%m-%d %H:%M:%S ") + text + "\n")
+        except OSError:
+            pass
+        self.set_error(f"Internal error, see data/error.log: {val}")
+
+    def set_error(self, msg):
+        if self.view == "cx":
+            self.cx.error = msg
+        else:
+            self.lb.error = msg
+
+    def apply_window_settings(self):
+        self.root.attributes("-topmost", bool(self.cfg["always_on_top"]))
+        try:
+            self.root.attributes("-alpha", float(self.cfg["opacity"]))
+        except tk.TclError:
+            pass
+
+    # ------------------------------------------------------------ header and footer
+
+    def build_header(self):
+        h = tk.Frame(self.shell, bg=HEAD)
+        h.pack(fill="x")
+        tk.Frame(self.shell, bg=LINE, height=1).pack(fill="x")
+        self.tabs = {}
+        for key, label in (("cx", "Exchange"), ("lb", "Logbook")):
+            t = tk.Label(h, text=label, bg=HEAD, fg=DIM, font=font(10),
+                         padx=self.px(8), pady=self.px(2), cursor="hand2",
+                         highlightthickness=1, highlightbackground=HEAD)
+            t.pack(side="left", padx=(self.px(6) if key == "cx" else 0, 0),
+                   pady=self.px(5))
+            t.bind("<Button-1>", lambda e, k=key: self.show(k))
+            self.tabs[key] = t
+        close = tk.Label(h, text="\u2715", bg=HEAD, fg=DIM, font=font(10),
+                         padx=self.px(6), cursor="hand2")
+        close.pack(side="right", padx=(0, self.px(4)))
+        close.bind("<Button-1>", lambda e: self.quit())
+        gear = tk.Label(h, text="\u2699", bg=HEAD, fg=DIM, font=font(12),
+                        padx=self.px(4), cursor="hand2")
+        gear.pack(side="right")
+        gear.bind("<Button-1>", lambda e: self.open_settings())
+        self.caret = tk.Label(h, text="", bg=HEAD, fg=DIM, font=font(9),
+                              padx=self.px(4), cursor="hand2")
+        self.caret.pack(side="right")
+        self.caret.bind("<Button-1>", lambda e: self.toggle_expand())
+        self.state_lbl = tk.Label(h, text="", bg=HEAD, fg=DIM,
+                                  font=font(9, "bold"), padx=self.px(4))
+        self.state_lbl.pack(side="right")
+        for w in (h, self.state_lbl):
+            w.bind("<ButtonPress-1>", self.drag_start)
+            w.bind("<B1-Motion>", self.drag_move)
+            w.bind("<ButtonRelease-1>", self.drag_end)
+
+    def build_footer(self):
+        tk.Frame(self.shell, bg=LINE, height=1).pack(fill="x", pady=(self.px(8), 0))
+        f = tk.Frame(self.shell, bg=HEAD)
+        f.pack(fill="x")
+        self.footer_keys = tk.Frame(f, bg=HEAD)
+        self.footer_keys.pack(side="left", padx=self.px(8), pady=self.px(4))
+        self.footer_note = tk.Label(f, text="read-only", bg=HEAD, fg=FAINT, font=font(8))
+        self.footer_note.pack(side="right", padx=self.px(8))
+        self.footer_note.bind("<Button-1>", lambda e: self.update and self.open_settings())
+
+    def draw_footer(self):
+        hk = self.cfg["hotkeys"]
+        items = ([("cx_read", "read"), ("cx_clear", "clear"), ("cx_calibrate", "recalibrate")]
+                 if self.view == "cx" else
+                 [("lb_read", "read"), ("lb_auto", "auto"), ("lb_reset", "new section")])
+        sig = ("footer", self.view, tuple(hk[a] for a, _ in items))
+        if self.sig.get("footer") == sig:
+            return
+        self.sig["footer"] = sig
+        clear(self.footer_keys)
+        for action, word in items:
+            tk.Label(self.footer_keys, text=hotkey_label(hk[action]), bg="#221f1b",
+                     fg=TEXT, font=(MONO, 8), padx=self.px(4),
+                     highlightthickness=1, highlightbackground=LINE).pack(side="left")
+            tk.Label(self.footer_keys, text=word, bg=HEAD, fg=DIM,
+                     font=font(8)).pack(side="left", padx=(self.px(3), self.px(7)))
+
+    # ------------------------------------------------------------ window moves
+
+    def drag_start(self, e):
+        self._drag = (e.x_root - self.root.winfo_x(), e.y_root - self.root.winfo_y())
+
+    def drag_move(self, e):
+        dx, dy = getattr(self, "_drag", (0, 0))
+        self.root.geometry(f"+{e.x_root - dx}+{e.y_root - dy}")
+
+    def drag_end(self, _e):
+        self.cfg["window_x"] = self.root.winfo_x()
+        self.cfg["window_y"] = self.root.winfo_y()
+        self.save()
+
+    def show(self, view):
+        if view != self.view:
+            self.view = view
+            self.sig.clear()
+
+    def toggle_expand(self):
+        self.cfg["expanded"] = not self.cfg["expanded"]
+        self.sig.clear()
+        self.save()
+
+    def save(self):
+        if not self.demo:
+            save_config(self.cfg)
+
+    def quit(self):
+        self.save()
+        self.root.destroy()
+
+    # ------------------------------------------------------------ hotkeys
+
+    def start_hotkeys(self):
+        self.stop_hotkeys()
+        try:
+            from pynput import keyboard
+        except Exception as exc:
+            self.cx.error = f"Hotkeys unavailable: {exc}"
+            return
+        hk = self.cfg["hotkeys"]
+        mapping = {}
+        for key in {k.lower() for k in hk.values()}:
+            mapping[key] = lambda k=key: self.events.put(("key", k))
+        try:
+            self.hotkeys = keyboard.GlobalHotKeys(mapping)
+            self.hotkeys.daemon = True
+            self.hotkeys.start()
+        except Exception as exc:
+            self.cx.error = f"Hotkey setup failed: {exc}"
+
+    def stop_hotkeys(self):
+        if self.hotkeys:
+            try:
+                self.hotkeys.stop()
+            except Exception:
+                pass
+            self.hotkeys = None
+
+    # ------------------------------------------------------------ reads
+
+    def preload_ocr(self):
+        try:
+            import numpy as np
+            ocr_boxes(np.zeros((32, 32, 3), dtype=np.uint8))
+        except Exception as exc:
+            self.events.put(("cx_error", f"OCR failed to load: {exc}"))
+
+    def check_updates(self):
+        from . import updater
+        try:
+            release = updater.latest_release()
+        except Exception:
+            return                     # offline or rate limited: try next start
+        if updater.is_newer(release):
+            self.events.put(("update", release))
+
+    def start_read(self, action):
+        if self.busy:
+            if action != "lb_auto_read":
+                self.pending = action
+            return
+        self.busy = "cx" if action.startswith("cx") else "lb"
+        self.busy_action = action
+        threading.Thread(target=self.worker, args=(action,), daemon=True).start()
+
+    def worker(self, action):
+        try:
+            if action == "cx_calibrate":
+                img, area = capture(int(self.cfg["monitor"]))
+                region = region_from_boxes(ocr_boxes(img), area["left"], area["top"])
+                if not region:
+                    raise ValueError("Exchange window not found. Open it, then recalibrate.")
+                self.events.put(("cx_region", region))
+            elif action == "cx_read":
+                self.events.put(("cx_pair",) + self.read_exchange())
+            else:
+                img, _ = capture(int(self.cfg["monitor"]))
+                panel = parse_panel(ocr_boxes(img))
+                self.events.put(("lb_panel", panel, action == "lb_read"))
+        except ValueError as exc:
+            kind = "cx_error" if action.startswith("cx") else "lb_none"
+            self.events.put((kind, str(exc), action == "lb_read"))
+        except Exception as exc:     # shown in the window, never crashes the app
+            kind = "cx_error" if action.startswith("cx") else "lb_none"
+            self.events.put((kind, f"Read failed: {exc}", True))
+        finally:
+            self.events.put(("done",))
+
+    def read_exchange(self):
+        region = self.cfg.get("region")
+        img, area = capture(int(self.cfg["monitor"]), region)
+        boxes = ocr_boxes(img)
+        try:
+            pair = parse_exchange(boxes)
+        except ValueError:
+            if not region:
+                raise
+            # The window moved or the region is off: try the whole screen.
+            img, area = capture(int(self.cfg["monitor"]))
+            boxes = ocr_boxes(img)
+            pair = parse_exchange(boxes)
+            region = None
+        new_region = None if region else region_from_boxes(boxes, area["left"], area["top"])
+        return pair, new_region
+
+    # ------------------------------------------------------------ main loop
+
+    def tick(self):
+        now = time.time()
+        while not self.events.empty():
+            self.handle(self.events.get(), now)
+
+        if self.lb.auto_expired(now):
+            self.lb.set_auto(False)
+            self.lb.error = "Auto read turned off after no panel was seen for a while."
+        if self.lb.auto and not self.busy and not self.demo and \
+                now - self.last_auto >= float(self.cfg["auto_interval_seconds"]):
+            self.last_auto = now
+            self.start_read("lb_auto_read")
+
+        loops = self.cx.loops(now)
+        if self.cx.new_alerts(loops):
+            self.alert_until = now + 1.6
+            if self.cfg["alert_sound"]:
+                self.beep()
+        self.draw(now, loops)
+        self.root.after(200, self.tick)
+
+    def handle(self, ev, now):
+        if isinstance(ev, str):                       # a hotkey
+            if self.rebinding:
+                return
+            if ev.startswith("cx"):
+                self.show("cx")
+            else:
+                self.show("lb")
+            if ev == "cx_clear":
+                self.cx.clear()
+            elif ev == "lb_reset":
+                self.lb.reset()
+            elif ev == "lb_auto":
+                self.lb.set_auto(not self.lb.auto)
+                self.lb.error = None
+            else:
+                self.start_read(ev)
+            return
+        kind = ev[0]
+        if kind == "key":
+            action = resolve_hotkey(self.cfg["hotkeys"], ev[1], self.view)
+            if action:
+                self.handle(action, now)
+            return
+        if kind == "update":
+            self.update = ev[1]
+            self.footer_note.config(text=f"update {self.update['version']} available",
+                                    fg=GOLD, cursor="hand2")
+            return
+        if kind == "done":
+            self.busy = None
+            if self.pending:
+                action, self.pending = self.pending, None
+                self.start_read(action)
+        elif kind == "cx_pair":
+            pair, region = ev[1], ev[2]
+            if region:
+                self.cfg["region"] = region
+                self.save()
+            self.cx.add(pair, now)
+            self.flash_until = now + 0.3
+        elif kind == "cx_region":
+            self.cfg["region"] = ev[1]
+            self.save()
+            self.cx.error = None
+            self.flash_until = now + 0.3
+        elif kind == "cx_error":
+            self.cx.error = ev[1]
+        elif kind == "lb_panel":
+            result = self.lb.handle(ev[1], ev[2], now)
+            if result:
+                self.show("lb")
+                self.flash_until = now + 0.3
+        elif kind == "lb_none":
+            self.lb.no_panel(ev[1], ev[2])
+
+    def beep(self):
+        try:
+            import winsound
+            winsound.Beep(880, 160)
+            winsound.Beep(1320, 160)
+        except Exception:
+            self.root.bell()
+
+    # ------------------------------------------------------------ drawing
+
+    def draw(self, now, loops):
+        for key, t in self.tabs.items():
+            on = key == self.view
+            t.config(fg=TEXT if on else DIM,
+                     highlightbackground=GOLD if on else HEAD)
+        self.caret.config(text="\u25B2" if self.cfg["expanded"] else "\u25BC")
+        word, color = self.state_word(now, loops)
+        flashing = now < self.flash_until or (now < self.alert_until and int(now * 5) % 2 == 0)
+        self.state_lbl.config(text=word, fg=HEAD if flashing else color,
+                              bg=color if flashing else HEAD)
+        self.draw_footer()
+        if self.view == "cx":
+            self.draw_exchange(now, loops)
+        else:
+            self.draw_logbook(now)
+        for fn in self.live:
+            fn(now)
+
+    def state_word(self, now, loops):
+        if self.busy == self.view and self.busy_action != "lb_auto_read":
+            return ("LOADING OCR" if not ocr_ready() else "READING"), GOLD
+        if self.view == "cx":
+            if self.cx.error:
+                return "NO READ", BAD
+            if self.cx.last:
+                return f"READ {clock(now - self.cx.last['time'])}", GOOD
+            return "READY", DIM
+        if self.lb.error:
+            if self.lb.error.startswith("Auto read turned off"):
+                return "AUTO OFF", AMBER
+            return "NO PANEL", BAD
+        if self.lb.last:
+            if self.lb.last["status"] == "seen":
+                return "SEEN BEFORE", AMBER
+            return "NEW BOOK", GOOD
+        return ("AUTO" if self.lb.auto else "READY"), (GOOD if self.lb.auto else DIM)
+
+    def rebuild(self, area, sig):
+        """True when an area's structure changed and it must be redrawn."""
+        if self.sig.get(area) == sig:
+            return False
+        self.sig[area] = sig
+        self.live = [fn for fn in self.live if getattr(fn, "area", None) != area]
+        return True
+
+    def add_live(self, area, fn):
+        fn.area = area
+        self.live.append(fn)
+
+    def section_title(self, parent, left, right=""):
+        row = tk.Frame(parent, bg=BG)
+        row.pack(fill="x", pady=(self.px(10), self.px(2)))
+        tk.Label(row, text=left.upper(), bg=BG, fg=DIM, font=font(8, "bold")).pack(side="left")
+        if right:
+            tk.Label(row, text=right.upper(), bg=BG, fg=DIM, font=font(8, "bold")).pack(side="right")
+        tk.Frame(parent, bg=LINE, height=1).pack(fill="x")
+
+    def hero_message(self, sig, symbol, color, title, detail):
+        if not self.rebuild("hero", sig):
+            return
+        clear(self.hero)
+        tk.Label(self.hero, text=symbol, bg=PANEL, fg=color, font=font(28, "bold"),
+                 padx=self.px(10)).pack(side="left", pady=self.px(8))
+        col = tk.Frame(self.hero, bg=PANEL)
+        col.pack(side="left", fill="x", expand=True, pady=self.px(8), padx=(0, self.px(10)))
+        tk.Label(col, text=title, bg=PANEL, fg=TEXT, font=font(11, "bold"), anchor="w",
+                 justify="left", wraplength=self.wrap - self.px(70)).pack(fill="x")
+        if detail:
+            tk.Label(col, text=detail, bg=PANEL, fg=DIM, font=font(9), anchor="w",
+                     justify="left", wraplength=self.wrap - self.px(70)).pack(fill="x")
+
+    # ------------------------------------------------------------ exchange view
+
+    def draw_exchange(self, now, loops):
+        cx = self.cx
+        keys = self.cfg["hotkeys"]
+        read_key = hotkey_label(keys["cx_read"])
+        threshold = float(self.cfg["alert_margin_pct"]) / 100
+        best = loops[0] if loops else None
+
+        if cx.error and not best:
+            self.hero_message(("err", cx.error), "?", BAD, cx.error,
+                              f"Open the Currency Exchange with a pair loaded, then {read_key}. "
+                              f"Moved the game window? {hotkey_label(keys['cx_calibrate'])}.")
+        elif best:
+            self.draw_best_loop(best, threshold, now)
+        else:
+            prog = cx.progress(now)
+            if prog:
+                done, have, want = prog
+                self.hero_message(("prog", prog), f"{done}/{done + 1}", DIM,
+                                  f"Next: read {short(have)} > {short(want)}",
+                                  f"I have {short(have)}, I want {short(want)}, then {read_key}.")
+            else:
+                self.hero_message(("idle",), "\u2022", FAINT, "No rates yet",
+                                  f"Load a pair in the Currency Exchange and press {read_key}. "
+                                  f"Read each pair of a loop to see its margin.")
+
+        # last read line
+        last = cx.last
+        edge_key = (last["have"], last["want"]) if last else None
+        if self.rebuild("sub", ("cx", edge_key, last and last["rate"])):
+            clear(self.sub)
+            if last:
+                row = tk.Frame(self.sub, bg=BG)
+                row.pack(fill="x", pady=(self.px(6), 0))
+                tk.Label(row, text="Last: " + rate_text(last["have"], last["want"], last["rate"]),
+                         bg=BG, fg=DIM, font=font(9), anchor="w").pack(side="left")
+                bar = Bar(row, self.scale, BG)
+                bar.c.pack(side="right", pady=self.px(6))
+                lbl = tk.Label(row, text="", bg=BG, fg=FAINT, font=font(8))
+                lbl.pack(side="right", padx=self.px(4))
+
+                def upd(t, bar=bar, lbl=lbl, e=last):
+                    left = cx.time_left(e, t)
+                    bar.set(left / cx.max_age())
+                    lbl.config(text=clock(left) if left > 0 else "expired")
+                self.add_live("sub", upd)
+
+        if not self.cfg["expanded"]:
+            if self.rebuild("more", ("cx-compact",)):
+                clear(self.more)
+            return
+
+        fresh_keys = tuple(sorted(cx.fresh(now)))
+        sig = ("cx-more", tuple((tuple(l["cycle"]), round(l["margin"], 4)) for l in loops[1:8]),
+               tuple(sorted((k, round(e["rate"], 6)) for k, e in cx.edges.items())), fresh_keys)
+        if not self.rebuild("more", sig):
+            return
+        clear(self.more)
+        if len(loops) > 1:
+            self.section_title(self.more, "Other loops", "Margin")
+            for lp in loops[1:8]:
+                row = tk.Frame(self.more, bg=BG)
+                row.pack(fill="x", pady=self.px(1))
+                losing = lp["margin"] < 0
+                tk.Label(row, text=route_text(lp["cycle"]), bg=BG, fg=FAINT if losing else TEXT,
+                         font=font(9), anchor="w").pack(side="left")
+                color = GOOD if lp["margin"] >= threshold else (BAD if losing else DIM)
+                tk.Label(row, text=f"{lp['margin'] * 100:+.1f}%", bg=BG, fg=color,
+                         font=font(9, "bold")).pack(side="right")
+        if cx.edges:
+            self.section_title(self.more, "Rates", "Time left")
+            for (have, want), e in sorted(cx.edges.items(), key=lambda kv: -kv[1]["time"]):
+                row = tk.Frame(self.more, bg=BG)
+                row.pack(fill="x", pady=self.px(1))
+                expired = (have, want) not in fresh_keys
+                tk.Label(row, text=rate_text(have, want, e["rate"]), bg=BG,
+                         fg=FAINT if expired else TEXT, font=font(9), anchor="w").pack(side="left")
+                if expired:
+                    tk.Label(row, text="expired", bg=BG, fg=FAINT, font=font(8)).pack(side="right")
+                else:
+                    bar = Bar(row, self.scale, BG)
+                    bar.c.pack(side="right", pady=self.px(6))
+                    self.add_live("more", lambda t, b=bar, e=e: b.set(cx.time_left(e, t) / cx.max_age()))
+
+    def draw_best_loop(self, best, threshold, now):
+        sig = ("loop", tuple(best["cycle"]), round(best["margin"], 4), best["gold"])
+        if self.rebuild("hero", sig):
+            clear(self.hero)
+            m = best["margin"]
+            color = GOOD if m >= threshold else (BAD if m < 0 else DIM)
+            self.hero_margin = tk.Label(self.hero, text=f"{m * 100:+.1f}%", bg=PANEL, fg=color,
+                                        font=font(26, "bold"), padx=self.px(10))
+            self.hero_margin.pack(side="left", pady=self.px(8))
+            col = tk.Frame(self.hero, bg=PANEL)
+            col.pack(side="left", fill="x", expand=True, pady=self.px(8), padx=(0, self.px(10)))
+            wrap = self.wrap - self.px(120)
+            tk.Label(col, text=route_text(best["cycle"]), bg=PANEL, fg=TEXT,
+                     font=font(10, "bold"), anchor="w", justify="left",
+                     wraplength=wrap).pack(fill="x")
+            gold = (f"{fmt_num(best['gold'])} gold per {short(best['cycle'][0])}. "
+                    if best["gold"] is not None else "")
+            tk.Label(col, text=f"Best loop. {gold}", bg=PANEL, fg=DIM, font=font(9),
+                     anchor="w", justify="left", wraplength=wrap).pack(fill="x")
+            exp = tk.Label(col, text="", bg=PANEL, fg=DIM, font=font(9), anchor="w")
+            exp.pack(fill="x")
+            self.hero_color = color
+
+            def upd(t, exp=exp, lbl=self.hero_margin, color=color, cycle=tuple(best["cycle"])):
+                cur = next((l for l in self.cx.loops(t) if tuple(l["cycle"]) == cycle), None)
+                if cur:
+                    exp.config(text=f"Oldest leg expires in {clock(cur['expires_in'])}",
+                               fg=AMBER if cur["expires_in"] < 30 else DIM)
+                alert = t < self.alert_until and int(t * 5) % 2 == 0
+                lbl.config(bg=color if alert else PANEL, fg=PANEL if alert else color)
+            self.add_live("hero", upd)
+
+    # ------------------------------------------------------------ logbook view
+
+    def draw_logbook(self, now):
+        lb = self.lb
+        keys = self.cfg["hotkeys"]
+        last = lb.last
+        if lb.error and not last:
+            self.hero_message(("err", lb.error), "?", BAD, lb.error,
+                              f"Hover or move a logbook so Island Rumours shows, "
+                              f"then {hotkey_label(keys['lb_read'])}.")
+        elif not last:
+            self.hero_message(("idle", lb.auto), "\u2022", FAINT, "No logbook read yet",
+                              f"Hover a logbook and press {hotkey_label(keys['lb_read'])}, "
+                              f"or {hotkey_label(keys['lb_auto'])} to read automatically "
+                              f"while you move books around.")
+        else:
+            expanded = self.cfg["expanded"]
+            sig = ("book", last["status"], expanded,
+                   tuple((l["name"], l["grade"], l["raw"]) for l in last["lines"]))
+            if self.rebuild("hero", sig):
+                clear(self.hero)
+                seen = last["status"] == "seen"
+                badge(self.hero, lb.best_grade(), big=True, dim=seen).pack(
+                    side="left", padx=self.px(10), pady=self.px(10), anchor="n")
+                col = tk.Frame(self.hero, bg=PANEL)
+                col.pack(side="left", fill="x", expand=True, pady=self.px(8), padx=(0, self.px(8)))
+                for line in last["lines"]:
+                    row = tk.Frame(col, bg=PANEL)
+                    row.pack(fill="x", pady=self.px(1))
+                    badge(row, line["grade"], dim=seen).pack(side="left", anchor="n",
+                                                             pady=self.px(2))
+                    text = tk.Frame(row, bg=PANEL)
+                    text.pack(side="left", fill="x", padx=(self.px(6), 0))
+                    tk.Label(text, text=line["name"], bg=PANEL, fg=DIM if seen else TEXT,
+                             font=font(10), anchor="w").pack(side="left")
+                    tk.Label(text, text=" " + line["island"], bg=PANEL, fg=FAINT if seen else DIM,
+                             font=font(9), anchor="w").pack(side="left")
+                    if expanded and line["raw"]:
+                        tk.Label(col, text=f'      read as "{line["raw"]}"', bg=PANEL, fg=FAINT,
+                                 font=font(8), anchor="w").pack(fill="x")
+                if last["logbook"] and expanded:
+                    tk.Label(col, text=last["logbook"], bg=PANEL, fg=FAINT, font=font(8),
+                             anchor="w").pack(fill="x", pady=(self.px(3), 0))
+
+        books = len(lb.seen_sets)
+        sig = ("lbsub", lb.section, books, lb.auto, lb.error if last else None)
+        if self.rebuild("sub", sig):
+            clear(self.sub)
+            row = tk.Frame(self.sub, bg=BG)
+            row.pack(fill="x", pady=(self.px(6), 0))
+            tk.Label(row, text=f"Section {lb.section}, {books} book{'s' if books != 1 else ''}.",
+                     bg=BG, fg=DIM, font=font(9)).pack(side="left")
+            tk.Label(row, text=" Auto on" if lb.auto else " Auto off", bg=BG,
+                     fg=GOOD if lb.auto else FAINT, font=font(9)).pack(side="left")
+            if last and lb.error:
+                tk.Label(self.sub, text=lb.error, bg=BG, fg=BAD, font=font(8), anchor="w",
+                         justify="left", wraplength=self.wrap).pack(fill="x")
+
+        if not self.cfg["expanded"]:
+            if self.rebuild("more", ("lb-compact",)):
+                clear(self.more)
+            return
+        tally = lb.tally()
+        if not self.rebuild("more", ("lb-more", lb.section, tuple(r["name"] for r in tally))):
+            return
+        clear(self.more)
+        self.section_title(self.more, f"Section {lb.section}, best first")
+        if not tally:
+            tk.Label(self.more, text="Nothing yet.", bg=BG, fg=FAINT, font=font(9),
+                     anchor="w").pack(fill="x", pady=self.px(2))
+        for r in tally:
+            row = tk.Frame(self.more, bg=BG)
+            row.pack(fill="x", pady=self.px(1))
+            badge(row, r["grade"]).pack(side="left")
+            tk.Label(row, text=r["name"], bg=BG, fg=TEXT, font=font(9)).pack(
+                side="left", padx=(self.px(6), 0))
+            tk.Label(row, text=" " + r["island"], bg=BG, fg=FAINT, font=font(8)).pack(side="left")
+
+    # ------------------------------------------------------------ settings
+
+    def open_settings(self):
+        if self.settings_win and self.settings_win.winfo_exists():
+            self.settings_win.lift()
+            return
+        Settings(self)
+
+    def run(self):
+        self.root.mainloop()
+        self.stop_hotkeys()
+
+
+class Settings:
+    """Changes apply and save as soon as you make them."""
+
+    def __init__(self, app):
+        self.app = app
+        cfg = app.cfg
+        w = self.win = tk.Toplevel(app.root)
+        app.settings_win = w
+        w.title("Settings")
+        w.configure(bg=BG)
+        w.attributes("-topmost", True)
+        w.resizable(False, False)
+        w.protocol("WM_DELETE_WINDOW", self.close)
+        px = app.px
+        self.msg = None
+        body = tk.Frame(w, bg=BG, padx=px(14), pady=px(10))
+        body.pack(fill="both", expand=True)
+        self.body = body
+
+        self.group("General")
+        self.number("Monitor to read (1 is the main one)", "monitor", int, 1, 16)
+        self.toggle("Keep window on top", "always_on_top", app.apply_window_settings)
+        self.number("Window opacity (0.3 to 1.0)", "opacity", float, 0.3, 1.0,
+                    app.apply_window_settings)
+
+        self.group("Exchange")
+        self.number("Rates expire after (seconds)", "max_age_seconds", int, 10, 3600)
+        self.number("Highlight loops at or above (%)", "alert_margin_pct", float, -100, 1000)
+        self.toggle("Sound when a loop clears it", "alert_sound")
+
+        self.group("Logbook")
+        self.number("Auto read interval (seconds)", "auto_interval_seconds", float, 0.5, 60)
+        self.number("Turn auto read off after idle (minutes, 0 = never)", "auto_off_minutes",
+                    float, 0, 600)
+
+        self.group("Hotkeys")
+        tk.Label(body, text="Click a key, then press the new one. Esc cancels. Exchange and "
+                            "Logbook can share keys: a shared key acts on the view on screen. "
+                            "Keys also reach the game, so pick ones the game does not use.",
+                 bg=BG, fg=FAINT, font=font(8), justify="left", anchor="w",
+                 wraplength=px(380)).pack(fill="x", pady=(0, px(4)))
+        self.key_buttons = {}
+        for action, label in HOTKEY_LABELS.items():
+            row = tk.Frame(body, bg=BG)
+            row.pack(fill="x", pady=px(1))
+            tk.Label(row, text=label, bg=BG, fg=TEXT, font=font(9)).pack(side="left")
+            b = tk.Label(row, text=hotkey_label(cfg["hotkeys"][action]), bg="#221f1b", fg=TEXT,
+                         font=(MONO, 9), width=12, cursor="hand2",
+                         highlightthickness=1, highlightbackground=LINE)
+            b.pack(side="right")
+            b.bind("<Button-1>", lambda e, a=action: self.rebind(a))
+            self.key_buttons[action] = b
+
+        self.group("Files")
+        row = tk.Frame(body, bg=BG)
+        row.pack(fill="x", pady=px(2))
+        self.button(row, "Open data folder", lambda: open_path(DATA_DIR))
+        self.button(row, "Edit grades", lambda: open_path(RUMOURS_PATH))
+        self.button(row, "Reset position", self.reset_position)
+        tk.Label(body, text=GRADE_SOURCE + " Your changes in rumours.json override them.",
+                 bg=BG, fg=FAINT, font=font(8), justify="left", anchor="w",
+                 wraplength=px(380)).pack(fill="x", pady=(px(6), 0))
+
+        self.group("Updates")
+        row = tk.Frame(body, bg=BG)
+        row.pack(fill="x", pady=px(2))
+        self.update_lbl = tk.Label(row, text=self.update_text(), bg=BG, fg=TEXT, font=font(9),
+                                   anchor="w", justify="left", wraplength=px(200))
+        self.update_lbl.pack(side="left")
+        self.update_btns = tk.Frame(row, bg=BG)
+        self.update_btns.pack(side="right")
+        self.draw_update_buttons()
+        self.toggle("Check for updates at startup", "check_updates")
+
+        self.msg = tk.Label(body, text="", bg=BG, fg=AMBER, font=font(9), anchor="w",
+                            justify="left", wraplength=px(380))
+        self.msg.pack(fill="x", pady=(px(8), 0))
+        tk.Label(body, text=f"Version {__version__}. Read-only: it never sends input to the game. "
+                            "Not affiliated with Grinding Gear Games.",
+                 bg=BG, fg=FAINT, font=font(8), justify="left", anchor="w",
+                 wraplength=px(380)).pack(fill="x", pady=(px(4), 0))
+        w.geometry(f"+{app.root.winfo_x() + app.root.winfo_width() + px(12)}+{app.root.winfo_y()}")
+
+    def group(self, title):
+        tk.Label(self.body, text=title.upper(), bg=BG, fg=GOLD, font=font(8, "bold"),
+                 anchor="w").pack(fill="x", pady=(self.app.px(10), self.app.px(3)))
+
+    def say(self, text, color=AMBER):
+        if self.msg:
+            self.msg.config(text=text, fg=color)
+
+    def number(self, label, key, kind, lo, hi, after=None):
+        row = tk.Frame(self.body, bg=BG)
+        row.pack(fill="x", pady=self.app.px(1))
+        tk.Label(row, text=label, bg=BG, fg=TEXT, font=font(9)).pack(side="left")
+        var = tk.StringVar(value=str(self.app.cfg[key]))
+        e = tk.Entry(row, textvariable=var, width=8, bg="#0f0e0d", fg=TEXT,
+                     insertbackground=TEXT, relief="flat", font=(MONO, 9),
+                     highlightthickness=1, highlightbackground=LINE, highlightcolor=GOLD)
+        e.pack(side="right")
+
+        def apply(_e=None):
+            try:
+                val = kind(var.get().strip())
+                if not lo <= val <= hi:
+                    raise ValueError
+            except ValueError:
+                self.say(f"{label}: enter a number from {lo} to {hi}.")
+                var.set(str(self.app.cfg[key]))
+                return
+            if val != self.app.cfg[key]:
+                self.app.cfg[key] = val
+                self.app.save()
+                self.app.sig.clear()
+                if after:
+                    after()
+                self.say("Saved.", GOOD)
+        e.bind("<Return>", apply)
+        e.bind("<FocusOut>", apply)
+
+    def toggle(self, label, key, after=None):
+        var = tk.BooleanVar(value=bool(self.app.cfg[key]))
+
+        def apply():
+            self.app.cfg[key] = bool(var.get())
+            self.app.save()
+            if after:
+                after()
+            self.say("Saved.", GOOD)
+        tk.Checkbutton(self.body, text=label, variable=var, command=apply, bg=BG, fg=TEXT,
+                       selectcolor="#0f0e0d", activebackground=BG, activeforeground=TEXT,
+                       font=font(9), anchor="w", highlightthickness=0, bd=0).pack(fill="x")
+
+    def button(self, parent, text, cmd):
+        b = tk.Label(parent, text=text, bg="#221f1b", fg=TEXT, font=font(9),
+                     padx=self.app.px(8), pady=self.app.px(3), cursor="hand2",
+                     highlightthickness=1, highlightbackground=LINE)
+        b.pack(side="left", padx=(0, self.app.px(6)))
+        b.bind("<Button-1>", lambda e: cmd())
+
+    # updates ------------------------------------------------------
+
+    def update_text(self):
+        up = self.app.update
+        if up:
+            return f"Version {__version__}. Version {up['version']} is available."
+        return f"Version {__version__}."
+
+    def draw_update_buttons(self, installed=False):
+        clear(self.update_btns)
+        if installed:
+            self.button(self.update_btns, "Restart now", self.restart)
+        elif self.app.update:
+            self.button(self.update_btns, "Update now", self.do_update)
+        else:
+            self.button(self.update_btns, "Check now", self.check_now)
+
+    def background(self, work, done):
+        def run():
+            try:
+                result = work()
+                self.app.root.after(0, lambda: done(result, None))
+            except Exception as exc:
+                self.app.root.after(0, lambda exc=exc: done(None, exc))
+        threading.Thread(target=run, daemon=True).start()
+
+    def check_now(self):
+        from . import updater
+        self.update_lbl.config(text="Checking...")
+
+        def done(release, err):
+            if not self.win.winfo_exists():
+                return
+            if err:
+                self.update_lbl.config(text=f"Could not check: {err}")
+                return
+            if updater.is_newer(release):
+                self.app.events.put(("update", release))
+                self.app.update = release
+                self.update_lbl.config(text=self.update_text())
+            else:
+                self.update_lbl.config(text=f"Version {__version__}. You have the latest.")
+            self.draw_update_buttons()
+        self.background(updater.latest_release, done)
+
+    def do_update(self):
+        from . import updater
+        release = self.app.update
+        self.update_lbl.config(text=f"Downloading {release['version']}...")
+        clear(self.update_btns)
+
+        def done(msg, err):
+            if not self.win.winfo_exists():
+                return
+            if err:
+                self.update_lbl.config(text=f"Update failed: {err}")
+                self.draw_update_buttons()
+                return
+            self.update_lbl.config(text=msg)
+            self.draw_update_buttons(installed=True)
+        self.background(lambda: updater.install(release), done)
+
+    def restart(self):
+        from . import updater
+        self.app.save()
+        updater.restart()
+        self.app.root.destroy()
+
+    def reset_position(self):
+        self.app.root.geometry("+40+40")
+        self.app.cfg["window_x"], self.app.cfg["window_y"] = 40, 40
+        self.app.save()
+
+    def rebind(self, action):
+        if self.app.rebinding:
+            return
+        try:
+            from pynput import keyboard
+        except Exception as exc:
+            self.say(f"Hotkeys unavailable: {exc}")
+            return
+        app = self.app
+        app.rebinding = True
+        app.stop_hotkeys()
+        btn = self.key_buttons[action]
+        btn.config(text="press a key", fg=GOLD)
+        mods = set()
+        result = {}
+
+        def name_of(key):
+            if isinstance(key, keyboard.Key):
+                return key.name
+            if getattr(key, "char", None) and key.char.isprintable():
+                return key.char.lower()
+            vk = getattr(key, "vk", None)
+            if vk and (48 <= vk <= 57 or 65 <= vk <= 90):
+                return chr(vk).lower()
+            return None
+
+        def on_press(key):
+            n = name_of(key)
+            if n is None:
+                return True
+            base = n.split("_")[0]
+            if base in ("ctrl", "alt", "shift", "cmd"):
+                mods.add(base)
+                return True
+            if n == "esc":
+                result["key"] = None
+                return False
+            token = f"<{n}>" if len(n) > 1 else n
+            result["key"] = "+".join([f"<{m}>" for m in sorted(mods)] + [token])
+            return False
+
+        def on_release(key):
+            n = name_of(key)
+            if n:
+                mods.discard(n.split("_")[0])
+
+        def listen():
+            with keyboard.Listener(on_press=on_press, on_release=on_release) as lst:
+                lst.join()
+            app.root.after(0, finish)
+
+        def finish():
+            new = result.get("key")
+            hk = app.cfg["hotkeys"]
+            if new:
+                trial = dict(hk)
+                trial[action] = new
+                clash = hotkey_conflicts(trial).get(new.lower())
+                if clash:
+                    other = [HOTKEY_LABELS[a] for a in clash if a != action]
+                    self.say(f"{hotkey_label(new)} is already used by {', '.join(other)}.")
+                else:
+                    hk[action] = new
+                    app.save()
+                    app.sig.clear()
+                    self.say(f"{HOTKEY_LABELS[action]} is now {hotkey_label(new)}.", GOOD)
+            btn.config(text=hotkey_label(hk[action]), fg=TEXT)
+            app.rebinding = False
+            if not app.demo:
+                app.start_hotkeys()
+
+        threading.Thread(target=listen, daemon=True).start()
+
+    def close(self):
+        self.win.focus_set()      # commit a field that is still being edited
+        self.win.after(50, self.win.destroy)
+
+
+def open_path(path):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if not path.exists() and path.suffix == ".json":
+        path.write_text("{}", encoding="utf-8")
+    try:
+        if is_windows():
+            os.startfile(str(path))
+        else:
+            subprocess.Popen(["xdg-open", str(path)])
+    except Exception:
+        pass
