@@ -1,7 +1,7 @@
 """Check GitHub for a newer version and install it in place.
 
-Versions are git tags like v1.0.1. Only the public tag list is requested from
-api.github.com. Your data folder (settings, grades, logs) is never touched by
+The version on the main branch (luckys_tools/__init__.py) is compared with
+yours. Only public files of this repository are requested from api.github.com. Your data folder (settings, grades, logs) is never touched by
 an update.
 """
 
@@ -20,8 +20,9 @@ from . import __version__
 from .core import APP_DIR, is_windows
 
 REPO = "luckyajinn/luckys-poe2-utility-tools"
-API = f"https://api.github.com/repos/{REPO}/tags?per_page=100"
-RELEASES_PAGE = f"https://github.com/{REPO}/tags"
+BRANCH = "main"
+API = f"https://api.github.com/repos/{REPO}/contents/luckys_tools/__init__.py?ref={BRANCH}"
+RELEASES_PAGE = f"https://github.com/{REPO}"
 KEEP = {"data", ".git"}       # never replaced or removed by an update
 
 
@@ -31,20 +32,19 @@ def parse_version(text):
 
 
 def latest_release(timeout=10):
-    """Return {"version", "zip", "notes", "page"} for the newest version tag, or None."""
+    """Return {"version", "zip", "notes", "page"} for the main branch, or None."""
     req = urllib.request.Request(API, headers={
-        "Accept": "application/vnd.github+json",
+        "Accept": "application/vnd.github.raw+json",
         "User-Agent": "luckys-poe2-utility-tools-updater"})
     with urllib.request.urlopen(req, timeout=timeout) as r:
-        tags = json.load(r)
-    versions = [t["name"] for t in tags if re.fullmatch(r"v?\d+\.\d+\.\d+", t.get("name", ""))]
-    if not versions:
+        text = r.read().decode("utf-8", "replace")
+    m = re.search(r"__version__\s*=\s*[\"']([^\"']+)", text)
+    if not m:
         return None
-    name = max(versions, key=parse_version)
-    return {"version": name.lstrip("v"),
-            "zip": f"https://api.github.com/repos/{REPO}/zipball/refs/tags/{name}",
+    return {"version": m.group(1),
+            "zip": f"https://api.github.com/repos/{REPO}/zipball/{BRANCH}",
             "notes": "",
-            "page": f"https://github.com/{REPO}/tree/{name}"}
+            "page": RELEASES_PAGE}
 
 
 def is_newer(release):

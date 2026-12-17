@@ -97,13 +97,13 @@ not use.
 
 ## Updates
 
-At startup the app asks GitHub whether a newer version tag exists. If one does,
+At startup the app asks GitHub whether a newer version is on the main branch. If one does,
 the bottom bar shows `update x.y.z available`. Click it, or open Settings,
 then **Update now** and **Restart now**. Your `data` folder (settings, grades,
 logs) is kept. You can turn the startup check off in Settings, and use
 **Check now** whenever you like.
 
-The check only requests the public list of version tags from api.github.com.
+The check only requests this repository's public files from api.github.com.
 Nothing about you or your PC is sent.
 
 Everything lives in the `data` folder next to the program: `config.json`,
@@ -130,3 +130,9 @@ update check.
 ## License
 
 MIT. See `LICENSE`.
+
+## Publishing an update (maintainers)
+
+Raise `__version__` in `luckys_tools/__init__.py` and push to `main`. Every
+copy of the app sees the higher version and offers the update. Push code
+changes without raising the version to hold them back from users.
