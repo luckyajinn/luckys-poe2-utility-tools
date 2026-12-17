@@ -39,9 +39,9 @@ fullscreen game can come out black.
 
 1. Open the Currency Exchange and load a pair, for example
    I Want: Exalted Orb, I Have: Divine Orb. Leave the quantity boxes empty.
-2. Press **F8**. The first read scans the whole screen and remembers where the
+2. Press **F1**. The first read scans the whole screen and remembers where the
    window is. Later reads are faster.
-3. Load the next pair of the loop and press F8 again. Until the loop is
+3. Load the next pair of the loop and press F1 again. Until the loop is
    complete, the window tells you which pair to read next, such as
    `2/3  Next: read Reaver Catalyst > Divine`.
 4. Once every leg is read, the big number is the margin of the best loop. A
@@ -56,20 +56,22 @@ so check the first trade of a run before committing more.
 
 | Key | Action |
 | --- | --- |
-| F8  | read the pair on screen |
-| F9  | clear stored rates |
-| F10 | recalibrate (after moving the game window or changing resolution) |
+| F1 | read the pair on screen |
+| F2 | clear stored rates (while Exchange is on screen) |
+| F3 | recalibrate (after moving the game window or changing resolution) |
 
 ## Logbook
 
 1. Hover a logbook, or move it in your inventory, so the Uncharted Waters
    panel shows its Island Rumours. The panel can be anywhere on screen.
-2. Press **F7** to read it, or **F6** to read automatically while you shuffle
+2. Press **F4** to read it, or **F5** to read automatically while you shuffle
    books. Auto read turns itself off after 5 idle minutes to save CPU.
+   Each F4 press takes its screenshot instantly, so you can move the book
+   straight away; reads wait in line and are processed in order.
 3. The big badge is the best grade in that book. Each rumour shows its grade
    and island. A book whose rumours you already saw in this section shows
    `SEEN BEFORE` and is not logged again.
-4. Press **F5** to start a new section (a new batch of books).
+4. Press **F2** to start a new section (a new batch of books).
 
 Every new book is appended to `data/rumours_log.csv`.
 
@@ -83,15 +85,16 @@ rumour, use Settings, Edit grades, and write entries like:
 
 | Key | Action |
 | --- | --- |
-| F7 | read once |
-| F6 | auto read on or off |
-| F5 | new section |
+| F4 | read once |
+| F5 | auto read on or off |
+| F2 | new section (while Logbook is on screen) |
 
 ## Settings
 
 Changes save as soon as you make them. You can rebind every hotkey: click the
 key, then press the new one (Esc cancels). Exchange and Logbook can share
-keys, for example F8 to read in both: a shared key acts on the view that is
+keys. By default F2 is shared: it clears rates on Exchange and starts a new
+section on Logbook. A shared key acts on the view that is
 on screen. Hotkeys are not blocked from the game, so pick keys the game does
 not use.
 

@@ -37,12 +37,12 @@ DEFAULT_CONFIG = {
     "check_updates": True,
     # hotkeys, pynput format: "<f8>", "<ctrl>+<alt>+r"
     "hotkeys": {
-        "cx_read": "<f8>",
-        "cx_clear": "<f9>",
-        "cx_calibrate": "<f10>",
-        "lb_read": "<f7>",
-        "lb_auto": "<f6>",
-        "lb_reset": "<f5>",
+        "cx_read": "<f1>",
+        "cx_clear": "<f2>",
+        "cx_calibrate": "<f3>",
+        "lb_read": "<f4>",
+        "lb_auto": "<f5>",
+        "lb_reset": "<f2>",      # shared with cx_clear: acts on the view on screen
     },
 }
 
@@ -76,27 +76,17 @@ def save_json(path, data):
 
 def migrate_old_config():
     """Pull settings from PoE2 CX Watch and PoE2 Logbook Watch, if present."""
-    cfg = {"hotkeys": {}}
+    cfg = {}
     old = load_json(OLD_CX_CONFIG, {})
     for k in ("max_age_seconds", "alert_margin_pct", "max_loop_length", "region"):
         if k in old:
             cfg[k] = old[k]
-    for src, dst in (("hotkey_read", "cx_read"), ("hotkey_clear", "cx_clear"),
-                     ("hotkey_calibrate", "cx_calibrate")):
-        if src in old:
-            cfg["hotkeys"][dst] = old[src]
     old = load_json(OLD_LB_DIR / "config.json", {})
     for k in ("auto_interval_seconds", "monitor"):
         if k in old:
             cfg[k] = old[k]
-    for src, dst in (("hotkey_read", "lb_read"), ("hotkey_auto", "lb_auto"),
-                     ("hotkey_reset", "lb_reset")):
-        if src in old:
-            cfg["hotkeys"][dst] = old[src]
     if not RUMOURS_PATH.exists() and (OLD_LB_DIR / "rumours.json").exists():
         save_json(RUMOURS_PATH, load_json(OLD_LB_DIR / "rumours.json", {}))
-    if not cfg["hotkeys"]:
-        del cfg["hotkeys"]
     return cfg
 
 

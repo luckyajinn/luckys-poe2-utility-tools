@@ -6,6 +6,7 @@ input to the game.
 
 import os
 import queue
+from collections import deque
 import subprocess
 import sys
 import threading
@@ -96,7 +97,7 @@ class App:
         self.events = queue.Queue()
         self.busy = None              # "cx" or "lb" while a read runs
         self.busy_action = None
-        self.pending = None           # a read asked for while busy
+        self.jobs = deque()           # reads waiting their turn: (action, image or None)
         self.last_auto = 0.0
         self.view = "cx"
         self.flash_until = 0.0
@@ -278,13 +279,31 @@ class App:
         hk = self.cfg["hotkeys"]
         mapping = {}
         for key in {k.lower() for k in hk.values()}:
-            mapping[key] = lambda k=key: self.events.put(("key", k))
+            mapping[key] = lambda k=key: self.on_key(k)
         try:
             self.hotkeys = keyboard.GlobalHotKeys(mapping)
             self.hotkeys.daemon = True
             self.hotkeys.start()
         except Exception as exc:
             self.cx.error = f"Hotkey setup failed: {exc}"
+
+    def on_key(self, key):
+        """Runs on the hotkey thread. A logbook read grabs the screen right away,
+        so you can move the book while the previous read is still processing."""
+        action = resolve_hotkey(self.cfg["hotkeys"], key, self.view)
+        if not action or self.rebinding:
+            return
+        if action != "lb_read":
+            self.events.put(action)
+            return
+
+        def grab():
+            try:
+                img = capture(int(self.cfg["monitor"]))[0]
+            except Exception as exc:
+                img = exc
+            self.events.put(("shot", action, img))
+        threading.Thread(target=grab, daemon=True).start()
 
     def stop_hotkeys(self):
         if self.hotkeys:
@@ -312,16 +331,20 @@ class App:
         if updater.is_newer(release):
             self.events.put(("update", release))
 
-    def start_read(self, action):
+    def start_read(self, action, img=None):
         if self.busy:
-            if action != "lb_auto_read":
-                self.pending = action
+            if action == "lb_auto_read":
+                return
+            if img is None and any(a == action for a, _ in self.jobs):
+                return                 # already waiting
+            if len(self.jobs) < 10:
+                self.jobs.append((action, img))
             return
         self.busy = "cx" if action.startswith("cx") else "lb"
         self.busy_action = action
-        threading.Thread(target=self.worker, args=(action,), daemon=True).start()
+        threading.Thread(target=self.worker, args=(action, img), daemon=True).start()
 
-    def worker(self, action):
+    def worker(self, action, img=None):
         try:
             if action == "cx_calibrate":
                 img, area = capture(int(self.cfg["monitor"]))
@@ -332,7 +355,10 @@ class App:
             elif action == "cx_read":
                 self.events.put(("cx_pair",) + self.read_exchange())
             else:
-                img, _ = capture(int(self.cfg["monitor"]))
+                if isinstance(img, Exception):
+                    raise img
+                if img is None:
+                    img, _ = capture(int(self.cfg["monitor"]))
                 panel = parse_panel(ocr_boxes(img))
                 self.events.put(("lb_panel", panel, action == "lb_read"))
         except ValueError as exc:
@@ -403,10 +429,10 @@ class App:
                 self.start_read(ev)
             return
         kind = ev[0]
-        if kind == "key":
-            action = resolve_hotkey(self.cfg["hotkeys"], ev[1], self.view)
-            if action:
-                self.handle(action, now)
+        if kind == "shot":                            # F7 with its screenshot
+            if not self.rebinding:
+                self.show("lb")
+                self.start_read(ev[1], ev[2])
             return
         if kind == "update":
             self.update = ev[1]
@@ -415,9 +441,9 @@ class App:
             return
         if kind == "done":
             self.busy = None
-            if self.pending:
-                action, self.pending = self.pending, None
-                self.start_read(action)
+            if self.jobs:
+                action, img = self.jobs.popleft()
+                self.start_read(action, img)
         elif kind == "cx_pair":
             pair, region = ev[1], ev[2]
             if region:
@@ -470,7 +496,8 @@ class App:
 
     def state_word(self, now, loops):
         if self.busy == self.view and self.busy_action != "lb_auto_read":
-            return ("LOADING OCR" if not ocr_ready() else "READING"), GOLD
+            waiting = f" +{len(self.jobs)}" if self.jobs else ""
+            return ("LOADING OCR" if not ocr_ready() else "READING") + waiting, GOLD
         if self.view == "cx":
             if self.cx.error:
                 return "NO READ", BAD
