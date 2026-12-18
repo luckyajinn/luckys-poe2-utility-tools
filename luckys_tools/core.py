@@ -35,6 +35,7 @@ DEFAULT_CONFIG = {
     "auto_off_minutes": 5,
     # updates
     "check_updates": True,
+    "auto_update": True,
     # hotkeys, pynput format: "<f8>", "<ctrl>+<alt>+r"
     "hotkeys": {
         "cx_read": "<f1>",

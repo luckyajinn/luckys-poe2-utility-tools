@@ -137,6 +137,8 @@ class App:
         self.build_footer()
 
         self.update = None            # newer release, if one was found
+        self.updated_version = None   # installed in the background, needs a restart
+        self.started = time.time()
         if not demo:
             self.start_hotkeys()
             threading.Thread(target=self.preload_ocr, daemon=True).start()
@@ -216,7 +218,13 @@ class App:
         self.footer_keys.pack(side="left", padx=self.px(8), pady=self.px(4))
         self.footer_note = tk.Label(f, text="read-only", bg=HEAD, fg=FAINT, font=font(8))
         self.footer_note.pack(side="right", padx=self.px(8))
-        self.footer_note.bind("<Button-1>", lambda e: self.update and self.open_settings())
+        self.footer_note.bind("<Button-1>", self.footer_click)
+
+    def footer_click(self, _e=None):
+        if self.updated_version:
+            self.restart_app()
+        elif self.update:
+            self.open_settings()
 
     def draw_footer(self):
         hk = self.cfg["hotkeys"]
@@ -323,13 +331,31 @@ class App:
             self.events.put(("cx_error", f"OCR failed to load: {exc}"))
 
     def check_updates(self):
+        """Check at startup and every 6 hours. With auto update on, install the
+        new version in the background; it takes effect on the next restart."""
         from . import updater
-        try:
-            release = updater.latest_release()
-        except Exception:
-            return                     # offline or rate limited: try next start
-        if updater.is_newer(release):
-            self.events.put(("update", release))
+        while True:
+            try:
+                release = updater.latest_release()
+            except Exception:
+                release = None         # offline or rate limited: try again later
+            if updater.is_newer(release):
+                if self.cfg.get("auto_update", True):
+                    try:
+                        updater.install(release)
+                        self.events.put(("updated", release["version"]))
+                        return
+                    except Exception as exc:
+                        release = dict(release, error=str(exc))
+                self.events.put(("update", release))
+                return
+            time.sleep(6 * 3600)
+
+    def restart_app(self):
+        from . import updater
+        self.save()
+        updater.restart()
+        self.root.destroy()
 
     def start_read(self, action, img=None):
         if self.busy:
@@ -433,6 +459,16 @@ class App:
             if not self.rebinding:
                 self.show("lb")
                 self.start_read(ev[1], ev[2])
+            return
+        if kind == "updated":
+            self.updated_version = ev[1]
+            idle = (not self.busy and self.cx.last is None and self.lb.last is None
+                    and not self.cx.edges and not self.lb.auto)
+            if idle and now - self.started < 60:
+                self.restart_app()     # nothing in use yet: restart straight away
+                return
+            self.footer_note.config(text=f"updated to {ev[1]}, click to restart",
+                                    fg=GOLD, cursor="hand2")
             return
         if kind == "update":
             self.update = ev[1]
@@ -828,7 +864,8 @@ class Settings:
         self.update_btns = tk.Frame(row, bg=BG)
         self.update_btns.pack(side="right")
         self.draw_update_buttons()
-        self.toggle("Check for updates at startup", "check_updates")
+        self.toggle("Check for updates (at startup and every 6 hours)", "check_updates")
+        self.toggle("Install updates automatically", "auto_update")
 
         self.msg = tk.Label(body, text="", bg=BG, fg=AMBER, font=font(9), anchor="w",
                             justify="left", wraplength=px(380))
@@ -900,12 +937,17 @@ class Settings:
 
     def update_text(self):
         up = self.app.update
+        if self.app.updated_version:
+            return f"Version {self.app.updated_version} is installed. Restart to use it."
+        if up and up.get("error"):
+            return f"Version {up['version']} is available. Automatic install failed: {up['error']}"
         if up:
             return f"Version {__version__}. Version {up['version']} is available."
         return f"Version {__version__}."
 
     def draw_update_buttons(self, installed=False):
         clear(self.update_btns)
+        installed = installed or bool(self.app.updated_version)
         if installed:
             self.button(self.update_btns, "Restart now", self.restart)
         elif self.app.update:

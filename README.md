@@ -100,11 +100,19 @@ not use.
 
 ## Updates
 
-At startup the app asks GitHub whether a newer version is on the main branch. If one does,
-the bottom bar shows `update x.y.z available`. Click it, or open Settings,
-then **Update now** and **Restart now**. Your `data` folder (settings, grades,
-logs) is kept. You can turn the startup check off in Settings, and use
-**Check now** whenever you like.
+The app updates itself. At startup, and every 6 hours while it runs, it asks
+GitHub whether a newer version is on the main branch. If there is one, it
+downloads and installs it in the background:
+
+- If you have not used the app yet this session, it restarts straight away
+  on the new version.
+- Otherwise the bottom bar shows `updated to x.y.z, click to restart`, so it
+  never restarts in the middle of a trade or a logbook run.
+
+Your `data` folder (settings, grades, logs) is kept. In Settings you can
+turn off automatic installs (you then get an `update available` notice and
+an **Update now** button) or turn off the check entirely, and use **Check
+now** whenever you like.
 
 The check only requests this repository's public files from api.github.com.
 Nothing about you or your PC is sent.
