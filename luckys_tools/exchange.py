@@ -4,8 +4,10 @@ Logic only; the window lives in ui.py. Nothing here sends input to the game.
 """
 
 import difflib
+import math
 import re
 import time
+from fractions import Fraction
 
 from .core import norm
 
@@ -206,6 +208,80 @@ def evaluate(cycle, edges):
     }
 
 
+# ---------------------------------------------------------------- run sizes
+
+def simulate(cycle, edges, start):
+    """Trade whole items around a loop, starting with `start` of cycle[0].
+
+    At each leg you only hand over what the next whole item costs, so the rest
+    stays with you as a leftover. Returns the run or None if it stalls.
+    """
+    amount = start
+    steps, leftovers, gold = [], {}, 0.0
+    for i, have in enumerate(cycle):
+        want = cycle[(i + 1) % len(cycle)]
+        e = edges[(have, want)]
+        rate = Fraction(str(e["want_qty"])) / Fraction(str(e["have_qty"]))
+        get = math.floor(amount * rate)
+        if get < 1:
+            return None
+        give = math.ceil(get / rate)
+        if give < amount and i > 0:
+            leftovers[have] = leftovers.get(have, 0) + amount - give
+        if i == 0:
+            start = give                    # no point bringing more than this
+        if e.get("fee_per_have") is not None:
+            gold += e["fee_per_have"] * give
+        steps.append({"give": give, "have": have, "get": get, "want": want})
+        amount = get
+    return {"start": start, "end": amount, "profit": amount - start, "steps": steps,
+            "leftovers": leftovers, "gold": gold, "margin": amount / start - 1}
+
+
+def plan_runs(cycle, edges, max_start=1000):
+    """Suggest run sizes that end close to the loop's full margin with few items.
+
+    Whole items mean small runs lose part of the margin to rounding. Returns up
+    to two runs that keep at least 90% of the margin: the smallest one (fewest
+    items in each step, maybe with a few items left over) and the smallest one
+    that leaves nothing over (even ending). Falls back to the best run found.
+    """
+    ideal = evaluate(cycle, edges)["margin"]
+    if ideal <= 0:
+        return []
+    seen, runs = set(), []
+    for n in range(1, int(max_start) + 1):
+        run = simulate(cycle, edges, n)
+        if not run or run["start"] in seen or run["profit"] < 1:
+            continue
+        seen.add(run["start"])
+        run["keeps"] = run["margin"] / ideal
+        runs.append(run)
+    if not runs:
+        return []
+    good = [r for r in runs if r["keeps"] >= 0.90]
+    picks = []
+    fewest = good[0] if good else None                        # fewest items per step
+    even = next((r for r in good if not r["leftovers"]), None)  # nothing left over
+    for r, label in ((fewest, "fewest items"), (even, "even ending")):
+        if r and r not in picks:
+            r["label"] = label
+            picks.append(r)
+    if even and fewest is even:
+        even["label"] = "fewest items, even ending"
+    if not picks:
+        best = max(runs, key=lambda r: (r["keeps"], -r["start"]))
+        best["label"] = "best found"
+        picks.append(best)
+    return picks
+
+
+def run_text(run):
+    parts = [f"{run['steps'][0]['give']:,} {short(run['steps'][0]['have'])}"]
+    parts += [f"{st['get']:,} {short(st['want'])}" for st in run["steps"]]
+    return " > ".join(parts)
+
+
 # ---------------------------------------------------------------- display
 
 def short(name):
@@ -247,6 +323,7 @@ class ExchangeState:
         self.last = None           # last pair read
         self.error = None          # last error text, cleared by a good read
         self.alerted = set()
+        self._plans = {}
 
     def add(self, pair, now=None):
         pair["time"] = now if now is not None else time.time()
@@ -277,6 +354,19 @@ class ExchangeState:
                     for i, a in enumerate(lp["cycle"])]
             lp["expires_in"] = min(self.time_left(e, now) for e in legs)
         return out
+
+    def plans(self, loop, now):
+        """Run sizes for a loop, cached until one of its rates changes."""
+        fresh = self.fresh(now)
+        cyc = loop["cycle"]
+        legs = tuple((a, cyc[(i + 1) % len(cyc)]) for i, a in enumerate(cyc))
+        key = tuple((leg, fresh[leg]["want_qty"], fresh[leg]["have_qty"]) for leg in legs) \
+            + (int(self.cfg.get("plan_max_start", 1000)),)
+        if key not in self._plans:
+            if len(self._plans) > 50:
+                self._plans.clear()
+            self._plans[key] = plan_runs(cyc, fresh, self.cfg.get("plan_max_start", 1000))
+        return self._plans[key]
 
     def progress(self, now):
         """When no loop is complete: (legs read, have, want) of the leg to read next.

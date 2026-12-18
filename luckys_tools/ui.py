@@ -17,7 +17,7 @@ from . import __version__
 from .core import (DATA_DIR, HOTKEY_LABELS, RUMOURS_PATH, capture, hotkey_conflicts,
                    hotkey_label, is_windows, resolve_hotkey, ocr_boxes, ocr_ready, save_config)
 from .exchange import (ExchangeState, clock, fmt_num, parse_exchange, rate_text,
-                       region_from_boxes, route_text, short)
+                       region_from_boxes, route_text, run_text, short)
 from .logbook import LogbookState, parse_panel
 
 # ---------------------------------------------------------------- theme
@@ -687,11 +687,35 @@ class App:
             return
 
         fresh_keys = tuple(sorted(cx.fresh(now)))
-        sig = ("cx-more", tuple((tuple(l["cycle"]), round(l["margin"], 4)) for l in loops[1:8]),
+        sig = ("cx-more", tuple((tuple(l["cycle"]), round(l["margin"], 4)) for l in loops[:8]),
                tuple(sorted((k, round(e["rate"], 6)) for k, e in cx.edges.items())), fresh_keys)
         if not self.rebuild("more", sig):
             return
         clear(self.more)
+        plans = self.cx.plans(loops[0], now) if loops and loops[0]["margin"] > 0 else []
+        if plans:
+            start = short(loops[0]["cycle"][0])
+            self.section_title(self.more, "Run sizes", "Profit")
+            for r in plans:
+                row = tk.Frame(self.more, bg=BG)
+                row.pack(fill="x", pady=(self.px(2), 0))
+                tk.Label(row, text=r["label"].capitalize(), bg=BG, fg=GOLD,
+                         font=font(8, "bold")).pack(side="left")
+                tk.Label(row, text=f"+{r['profit']:,} {start} ({r['margin'] * 100:+.1f}%)", bg=BG,
+                         fg=GOOD, font=font(9, "bold")).pack(side="right")
+                for st in r["steps"]:
+                    tk.Label(self.more, text=f"  Give {st['give']:,} {short(st['have'])}, "
+                                             f"get {st['get']:,} {short(st['want'])}",
+                             bg=BG, fg=TEXT, font=font(9), anchor="w").pack(fill="x")
+                extra = []
+                if r["leftovers"]:
+                    extra.append("Left over: " + ", ".join(
+                        f"{n:,} {short(c)}" for c, n in r["leftovers"].items()))
+                if r["gold"]:
+                    extra.append(f"{fmt_num(r['gold'])} gold")
+                if extra:
+                    tk.Label(self.more, text="  " + ". ".join(extra) + ".", bg=BG, fg=FAINT,
+                             font=font(8), anchor="w").pack(fill="x")
         if len(loops) > 1:
             self.section_title(self.more, "Other loops", "Margin")
             for lp in loops[1:8]:
@@ -719,7 +743,10 @@ class App:
                     self.add_live("more", lambda t, b=bar, e=e: b.set(cx.time_left(e, t) / cx.max_age()))
 
     def draw_best_loop(self, best, threshold, now):
-        sig = ("loop", tuple(best["cycle"]), round(best["margin"], 4), best["gold"])
+        plans = self.cx.plans(best, now) if best["margin"] > 0 else []
+        plan = plans[0] if plans else None
+        sig = ("loop", tuple(best["cycle"]), round(best["margin"], 4), best["gold"],
+               plan and run_text(plan))
         if self.rebuild("hero", sig):
             clear(self.hero)
             m = best["margin"]
@@ -733,10 +760,16 @@ class App:
             tk.Label(col, text=route_text(best["cycle"]), bg=PANEL, fg=TEXT,
                      font=font(10, "bold"), anchor="w", justify="left",
                      wraplength=wrap).pack(fill="x")
-            gold = (f"{fmt_num(best['gold'])} gold per {short(best['cycle'][0])}. "
-                    if best["gold"] is not None else "")
-            tk.Label(col, text=f"Best loop. {gold}", bg=PANEL, fg=DIM, font=font(9),
-                     anchor="w", justify="left", wraplength=wrap).pack(fill="x")
+            if plan:
+                start = short(best["cycle"][0])
+                tk.Label(col, text=f"Run: {run_text(plan)} (+{plan['profit']:,} {start})",
+                         bg=PANEL, fg=TEXT, font=font(9), anchor="w", justify="left",
+                         wraplength=wrap).pack(fill="x")
+            else:
+                gold = (f"{fmt_num(best['gold'])} gold per {short(best['cycle'][0])}. "
+                        if best["gold"] is not None else "")
+                tk.Label(col, text=f"Best loop. {gold}", bg=PANEL, fg=DIM, font=font(9),
+                         anchor="w", justify="left", wraplength=wrap).pack(fill="x")
             exp = tk.Label(col, text="", bg=PANEL, fg=DIM, font=font(9), anchor="w")
             exp.pack(fill="x")
             self.hero_color = color

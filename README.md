@@ -63,6 +63,17 @@ fullscreen game can come out black.
 4. Once every leg is read, the big number is the margin of the best loop. A
    bar shows how long each rate stays fresh (3 minutes by default).
 
+**Run sizes.** Items trade whole, so a small run loses part of the margin to
+rounding and can leave items stuck halfway. Under the best loop the window
+suggests how much to start with, for example
+`Run: 83 Chaos > 913 Exalted > 12 Annulment > 4 Divine > 93 Chaos (+10 Chaos)`.
+Expand the window to see two options, each step by step:
+
+- **Fewest items:** the smallest run that keeps at least 90% of the margin.
+  It may leave a few items over, which are listed.
+- **Even ending:** the smallest run that keeps 90% or more and leaves nothing
+  over.
+
 Each direction is its own market: Divine to Exalted and Exalted to Divine
 must be read separately. Rates show the side that equals 1, for example
 `1 Divine = 244 Exalted` or `40 Exalted = 1 Reaver Catalyst`.

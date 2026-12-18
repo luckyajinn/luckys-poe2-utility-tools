@@ -31,6 +31,7 @@ DEFAULT_CONFIG = {
     "alert_margin_pct": 2.0,
     "alert_sound": False,
     "max_loop_length": 4,
+    "plan_max_start": 1000,      # largest starting amount tried for run sizes
     "region": None,
     # logbook
     "auto_interval_seconds": 1.5,
