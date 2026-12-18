@@ -27,6 +27,10 @@ fullscreen game can come out black.
 
 ## The window
 
+- **F6 shows or hides the window**, like the overlay key in Exiled Exchange.
+  The X in the top bar also hides it. Pressing any read key brings it back.
+  Quit from Settings, **Quit app**. Settings can also start it hidden.
+- It never takes keyboard focus from the game and stays out of Alt+Tab.
 - Drag it by the top bar. It remembers where you left it.
 - `Exchange` and `Logbook` switch views. Pressing a tool's hotkey also
   switches to it.

@@ -22,6 +22,8 @@ DEFAULT_CONFIG = {
     "always_on_top": True,
     "opacity": 0.95,
     "expanded": False,
+    "start_hidden": False,
+    "show_on_read": True,
     "window_x": 40,
     "window_y": 40,
     # exchange
@@ -44,6 +46,7 @@ DEFAULT_CONFIG = {
         "lb_read": "<f4>",
         "lb_auto": "<f5>",
         "lb_reset": "<f2>",      # shared with cx_clear: acts on the view on screen
+        "app_toggle": "<f6>",
     },
 }
 
@@ -54,6 +57,7 @@ HOTKEY_LABELS = {
     "lb_read": "Logbook: read",
     "lb_auto": "Logbook: auto read on/off",
     "lb_reset": "Logbook: new section",
+    "app_toggle": "Show or hide the window",
 }
 
 
@@ -116,6 +120,12 @@ def hotkey_conflicts(hotkeys):
     seen = {}
     for action, key in hotkeys.items():
         seen.setdefault((action[:2], key.lower()), []).append(action)
+    # The show/hide key works everywhere, so it may not share a key at all.
+    for action, key in hotkeys.items():
+        if action.startswith("app"):
+            others = [a for a, k in hotkeys.items() if a != action and k.lower() == key.lower()]
+            if others:
+                seen.setdefault(("app", key.lower()), [action]).extend(others)
     out = {}
     for (_tool, key), actions in seen.items():
         if len(actions) > 1:

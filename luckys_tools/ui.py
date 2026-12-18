@@ -118,6 +118,10 @@ class App:
         self.apply_window_settings()
         self.root.overrideredirect(True)
         self.root.geometry(f"+{int(cfg['window_x'])}+{int(cfg['window_y'])}")
+        self.hidden = False
+        self.root.after(50, self.no_activate)
+        if cfg.get("start_hidden") and not demo:
+            self.root.after(60, self.hide)
 
         outer = tk.Frame(self.root, bg=LINE, padx=1, pady=1)
         outer.pack(fill="both", expand=True)
@@ -193,7 +197,7 @@ class App:
         close = tk.Label(h, text="\u2715", bg=HEAD, fg=DIM, font=font(10),
                          padx=self.px(6), cursor="hand2")
         close.pack(side="right", padx=(0, self.px(4)))
-        close.bind("<Button-1>", lambda e: self.quit())
+        close.bind("<Button-1>", lambda e: self.hide())    # Settings has Quit
         gear = tk.Label(h, text="\u2699", bg=HEAD, fg=DIM, font=font(12),
                         padx=self.px(4), cursor="hand2")
         gear.pack(side="right")
@@ -220,6 +224,41 @@ class App:
         self.footer_note.pack(side="right", padx=self.px(8))
         self.footer_note.bind("<Button-1>", self.footer_click)
 
+    # ------------------------------------------------------------ show and hide
+
+    def no_activate(self):
+        """Windows: never take keyboard focus from the game, and stay out of Alt+Tab."""
+        if not is_windows():
+            return
+        try:
+            import ctypes
+            user32 = ctypes.windll.user32
+            self.root.update_idletasks()
+            hwnd = user32.GetParent(self.root.winfo_id()) or self.root.winfo_id()
+            GWL_EXSTYLE, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW = -20, 0x08000000, 0x00000080
+            style = user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
+            user32.SetWindowLongW(hwnd, GWL_EXSTYLE, style | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW)
+        except Exception:
+            pass
+
+    def hide(self):
+        self.root.withdraw()
+        self.hidden = True
+
+    def unhide(self):
+        if self.hidden:
+            self.root.deiconify()
+            self.root.geometry(f"+{int(self.cfg['window_x'])}+{int(self.cfg['window_y'])}")
+            self.apply_window_settings()
+            self.no_activate()
+            self.hidden = False
+
+    def toggle_window(self):
+        if self.hidden:
+            self.unhide()
+        else:
+            self.hide()
+
     def footer_click(self, _e=None):
         if self.updated_version:
             self.restart_app()
@@ -231,6 +270,8 @@ class App:
         items = ([("cx_read", "read"), ("cx_clear", "clear"), ("cx_calibrate", "recalibrate")]
                  if self.view == "cx" else
                  [("lb_read", "read"), ("lb_auto", "auto"), ("lb_reset", "new section")])
+        if not (self.update or self.updated_version):
+            self.footer_note.config(text=f"{hotkey_label(hk['app_toggle'])} hide", fg=FAINT)
         sig = ("footer", self.view, tuple(hk[a] for a, _ in items))
         if self.sig.get("footer") == sig:
             return
@@ -440,6 +481,11 @@ class App:
         if isinstance(ev, str):                       # a hotkey
             if self.rebinding:
                 return
+            if ev == "app_toggle":
+                self.toggle_window()
+                return
+            if self.cfg.get("show_on_read", True):
+                self.unhide()
             if ev.startswith("cx"):
                 self.show("cx")
             else:
@@ -455,8 +501,10 @@ class App:
                 self.start_read(ev)
             return
         kind = ev[0]
-        if kind == "shot":                            # F7 with its screenshot
+        if kind == "shot":                            # logbook read with its screenshot
             if not self.rebinding:
+                if self.cfg.get("show_on_read", True):
+                    self.unhide()
                 self.show("lb")
                 self.start_read(ev[1], ev[2])
             return
@@ -814,6 +862,8 @@ class Settings:
         self.group("General")
         self.number("Monitor to read (1 is the main one)", "monitor", int, 1, 16)
         self.toggle("Keep window on top", "always_on_top", app.apply_window_settings)
+        self.toggle("Start hidden (show it with the show/hide key)", "start_hidden")
+        self.toggle("Show the window when a read key is pressed", "show_on_read")
         self.number("Window opacity (0.3 to 1.0)", "opacity", float, 0.3, 1.0,
                     app.apply_window_settings)
 
@@ -851,6 +901,7 @@ class Settings:
         self.button(row, "Open data folder", lambda: open_path(DATA_DIR))
         self.button(row, "Edit grades", lambda: open_path(RUMOURS_PATH))
         self.button(row, "Reset position", self.reset_position)
+        self.button(row, "Quit app", self.app.quit)
         tk.Label(body, text=GRADE_SOURCE + " Your changes in rumours.json override them.",
                  bg=BG, fg=FAINT, font=font(8), justify="left", anchor="w",
                  wraplength=px(380)).pack(fill="x", pady=(px(6), 0))
