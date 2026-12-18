@@ -59,7 +59,9 @@ def parse_panel(boxes):
     head = find_anchor(boxes, "islandrumour")
     if not head:
         raise ValueError("Rumours panel not found. Hover or move the logbook.")
-    foot = find_anchor(boxes, "consumes", below=head)
+    # "Consumes:" when a logbook is hovered, "Requires:" on the map panel.
+    foot = (find_anchor(boxes, "consumes", below=head)
+            or find_anchor(boxes, "requires", below=head))
     if not foot:
         raise ValueError("Rumours panel is cut off. Is it fully on screen?")
 
