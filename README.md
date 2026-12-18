@@ -15,12 +15,24 @@ book yourself.
 
 Not affiliated with or endorsed by Grinding Gear Games. Use at your own risk.
 
-## Setup
+## Install
 
 1. Install Python 3.12 or newer from python.org. Tick "Add python.exe to PATH".
-2. Double-click `setup.bat`.
-3. Double-click `run.bat`. (`run_debug.bat` does the same with a console that
-   shows errors.)
+2. Download this repository (Code, Download ZIP) and unzip it anywhere.
+3. Double-click `install.bat`. No admin rights needed. It:
+   - copies the app to `%LOCALAPPDATA%\Programs\LuckysPOE2UtilityTools`,
+   - installs the Python packages it needs,
+   - adds a Start menu entry, a desktop shortcut and an uninstaller,
+   - asks whether to start it when you sign in to Windows,
+   - starts it.
+
+After that, open it from the Start menu or the desktop. You can delete the
+folder you downloaded. The app updates itself, so you only run the installer
+once. To remove it, use "Uninstall Lucky's POE2 Utility Tools" in the Start
+menu; it asks whether to keep your settings and logbook log.
+
+`run_debug.bat` in the install folder starts it with a console that shows
+errors, if something goes wrong.
 
 Play in **windowed** or **borderless windowed** mode. A screenshot of a
 fullscreen game can come out black.

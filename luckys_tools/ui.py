@@ -110,6 +110,7 @@ class App:
 
         self.root = tk.Tk()
         self.root.title("Lucky's POE2 Utility Tools")
+        set_icon(self.root)
         self.root.configure(bg=BG)
         self.root.report_callback_exception = self.report_error
         self.scale = max(1.0, self.root.winfo_fpixels("1i") / 96.0)
@@ -849,6 +850,7 @@ class Settings:
         w = self.win = tk.Toplevel(app.root)
         app.settings_win = w
         w.title("Settings")
+        set_icon(w)
         w.configure(bg=BG)
         w.attributes("-topmost", True)
         w.resizable(False, False)
@@ -1138,6 +1140,15 @@ class Settings:
     def close(self):
         self.win.focus_set()      # commit a field that is still being edited
         self.win.after(50, self.win.destroy)
+
+
+def set_icon(window):
+    try:
+        from .core import APP_DIR
+        if is_windows() and (APP_DIR / "icon.ico").exists():
+            window.iconbitmap(str(APP_DIR / "icon.ico"))
+    except tk.TclError:
+        pass
 
 
 def open_path(path):
