@@ -9,6 +9,12 @@ A small always-on-top overlay for Path of Exile 2 with three read-only tools:
   OCR typos against a known list, grades each rumour S to F, and logs every
   new book once per section.
 
+<p>
+  <img src="docs/images/ex.png" alt="Exchange view" width="32%">
+  <img src="docs/images/lb.png" alt="Logbook view" width="32%">
+  <img src="docs/images/rt.png" alt="Ritual view" width="32%">
+</p>
+
 **Read-only.** It only takes screenshots and reads them. It never clicks,
 types, or sends any input to the game. You make every trade and move every
 book yourself.
