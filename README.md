@@ -171,6 +171,13 @@ totals in `data/ritual_stats.json`.
 | F8 | next map |
 | Ctrl+C | over a favour: the game copies it, the app reads it |
 
+## Price check
+
+Press **F9**, then hover any item and press **Ctrl+C** within 30 seconds. A
+banner shows its poe.ninja price on whichever view is open, for example
+`Omen of Light x3: About 31.5 Divine (10.5 div each)`. Uniques, currency,
+omens, essences, runes and fragments have prices; rare items do not.
+
 ## Settings
 
 Changes save as soon as you make them. You can rebind every hotkey: click the

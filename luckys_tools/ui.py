@@ -19,7 +19,7 @@ from .core import (DATA_DIR, HOTKEY_LABELS, RUMOURS_PATH, capture, hotkey_confli
 from .exchange import (ExchangeState, RateHistory, clock, fmt_num, parse_exchange, rate_text,
                        region_from_boxes, route_text, run_text, short)
 from .logbook import LogbookState, parse_panel
-from .ritual import Prices, RitualState, cost_from_boxes
+from .ritual import Prices, RitualState, cost_from_boxes, parse_item_text
 
 # ---------------------------------------------------------------- theme
 
@@ -140,6 +140,13 @@ class App:
         self.build_header()
         self.body = tk.Frame(self.shell, bg=BG)
         self.body.pack(fill="both", expand=True)
+        self.banner = tk.Frame(self.body, bg=PANEL, highlightthickness=1,
+                               highlightbackground=GOLD)
+        self.banner_lbl = tk.Label(self.banner, text="", bg=PANEL, fg=TEXT, font=font(9),
+                                   anchor="w", justify="left", wraplength=self.wrap)
+        self.banner_lbl.pack(fill="x", padx=self.px(8), pady=self.px(5))
+        self.banner_until = 0.0
+        self.pc_until = 0.0
         self.hero = tk.Frame(self.body, bg=PANEL)
         self.hero.pack(fill="x", padx=self.px(8), pady=(self.px(8), 0))
         self.sub = tk.Frame(self.body, bg=BG)
@@ -525,6 +532,7 @@ class App:
             self.last_auto = now
             self.start_read("lb_auto_read")
 
+        self.poll_price_check(now)
         self.poll_ritual(now)
         loops = self.cx.loops(now)
         if self.cx.new_alerts(loops):
@@ -542,6 +550,9 @@ class App:
                 return
             if self.cfg.get("show_on_read", True):
                 self.unhide()
+            if ev == "pc_check":
+                self.start_price_check(now)
+                return
             self.show(ev[:2])
             if ev == "rt_screen":
                 self.rt.new_screen(now)
@@ -664,6 +675,57 @@ class App:
             if pos:
                 threading.Thread(target=self.read_cost, args=(item, pos), daemon=True).start()
 
+    # ------------------------------------------------------------ price check
+
+    def say_banner(self, text, color=TEXT, seconds=20):
+        self.banner_lbl.config(text=text, fg=color)
+        self.banner_until = time.time() + seconds
+
+    def start_price_check(self, now):
+        self.pc_until = now + 30
+        self.clip_seq = clipboard_seq()
+        try:
+            self.pc_clip = self.root.clipboard_get()
+        except tk.TclError:
+            self.pc_clip = None
+        if self.prices.stale(now) and not self.prices.busy and not self.demo:
+            self.last_price_try = now
+            self.prices.refresh_async()
+        self.say_banner("Price check: hover an item and press Ctrl+C.", GOLD, 30)
+
+    def poll_price_check(self, now):
+        if now >= self.pc_until:
+            return
+        seq = clipboard_seq()
+        if seq is not None and seq == self.clip_seq:
+            return
+        try:
+            text = self.root.clipboard_get()
+        except tk.TclError:
+            return
+        if seq is None and text == self.pc_clip:
+            return
+        self.clip_seq, self.pc_clip = seq, text
+        info = parse_item_text(text)
+        if not info:
+            return
+        self.pc_until = 0.0
+        self.rt.last_clip = text              # the Ritual reader skips this copy
+        name = info["name"] + (f" x{info['stack']}" if info["stack"] > 1 else "")
+        if not self.prices.data:
+            self.say_banner(f"{name}: prices are still loading, try again in a moment.", AMBER)
+            return
+        value = self.prices.value(info["name"], info["stack"])
+        if value is None:
+            why = ("rare items are not priced" if info["rarity"] == "Rare"
+                   else "no poe.ninja price")
+            self.say_banner(f"{name}: {why}.", DIM)
+        else:
+            each = (f" ({div_text(value / info['stack'], short=True)} each)"
+                    if info["stack"] > 1 else "")
+            self.say_banner(f"{name}: {div_text(value)}{each}.",
+                            GRADE_COLORS["S"] if value >= 100 else GOOD)
+
     def read_cost(self, item, pos):
         """OCR the tooltip around the mouse for a Tribute cost."""
         try:
@@ -698,6 +760,12 @@ class App:
         self.state_lbl.config(text=word, fg=HEAD if flashing else color,
                               bg=color if flashing else HEAD)
         self.draw_footer()
+        if now < self.banner_until:
+            if not self.banner.winfo_manager():
+                self.banner.pack(fill="x", padx=self.px(8), pady=(self.px(8), 0),
+                                 before=self.hero)
+        elif self.banner.winfo_manager():
+            self.banner.pack_forget()
         if self.view == "cx":
             self.draw_exchange(now, loops)
         elif self.view == "rt":

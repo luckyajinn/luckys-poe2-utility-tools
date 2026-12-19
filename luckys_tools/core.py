@@ -57,6 +57,7 @@ DEFAULT_CONFIG = {
         "app_toggle": "<f6>",
         "rt_screen": "<f7>",
         "rt_map": "<f8>",
+        "pc_check": "<f9>",
     },
 }
 
@@ -70,6 +71,7 @@ HOTKEY_LABELS = {
     "app_toggle": "Show or hide the window",
     "rt_screen": "Ritual: new favour screen",
     "rt_map": "Ritual: next map",
+    "pc_check": "Price check the next Ctrl+C",
 }
 
 
