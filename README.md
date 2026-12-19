@@ -137,6 +137,10 @@ you learn your own odds for Mageblood, Headhunter and other chase items.
    - **SKIP**: worth less. If everything is SKIP, reroll if you can.
 4. Press **F8** when you move to the next map.
 
+After 5 favour screens the app knows your average best favour per screen
+(chase items capped). It then tells you when a screen is below your average
+("Reroll if you can") or at or above it ("Buy before rerolling").
+
 Prices come from poe.ninja's public PoE2 data and refresh every hour. The
 Tribute cost is read from the tooltip with OCR when the tooltip shows it;
 otherwise favours are ranked by value alone.

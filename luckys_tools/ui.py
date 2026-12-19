@@ -924,6 +924,7 @@ class App:
         # favours on this screen, then the session line
         ranked = rt.ranked()
         sig = ("rt-sub", tuple((i["name"], i["tag"], i.get("cost"), i["value"]) for i in ranked),
+               rt.reroll_advice(),
                rt.map, rt.session["screens"], self.prices.data and int(self.prices.data["time"]),
                self.prices.error)
         if self.rebuild("sub", sig):
@@ -944,6 +945,16 @@ class App:
                              width=6, anchor="e").pack(side="right")
                 tk.Label(row, text=div_text(i["value"], short=True), bg=BG, fg=DIM,
                          font=font(9)).pack(side="right")
+            advice = rt.reroll_advice()
+            if advice:
+                avg = rt.average_best()
+                text = (f"Below your average screen ({div_text(avg, short=True)}). "
+                        f"Reroll if you can." if advice == "reroll" else
+                        f"At or above your average screen ({div_text(avg, short=True)}). "
+                        f"Buy before rerolling.")
+                tk.Label(self.sub, text=text, bg=BG, fg=AMBER if advice == "reroll" else GOOD,
+                         font=font(9), anchor="w", justify="left",
+                         wraplength=self.wrap).pack(fill="x", pady=(self.px(4), 0))
             line = tk.Frame(self.sub, bg=BG)
             line.pack(fill="x", pady=(self.px(6), 0))
             tk.Label(line, text=f"Map {rt.map}, screen {rt.session['screens']}.", bg=BG, fg=DIM,
@@ -968,7 +979,9 @@ class App:
         self.section_title(self.more, "This session", f"{rt.session['maps']} maps")
         for label, value in (("Favour screens (with rerolls)", f"{rt.session['screens']:,}"),
                              ("Favours copied", f"{rt.session['items']:,}"),
-                             ("Best favour seen", div_text(rt.session["best"] or None))):
+                             ("Best favour seen", div_text(rt.session["best"] or None)),
+                             ("Your average screen (all time)",
+                              div_text(rt.average_best()) if rt.average_best() else "after 5 screens")):
             self.kv_row(self.more, label, value)
         self.section_title(self.more, "Chase items seen", "All time")
         for name, count in record:

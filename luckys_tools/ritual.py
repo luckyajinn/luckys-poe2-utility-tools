@@ -192,14 +192,39 @@ class RitualState:
         self.stats.setdefault("screens", 0)
         self.stats.setdefault("items", 0)
         self.stats.setdefault("seen", {})
+        self.stats.setdefault("best_sum", 0.0)     # best favour value per finished screen
+        self.stats.setdefault("best_n", 0)
         self.armed_until = 0.0
         self.last_clip = None
         self.error = None
 
     # -------------------------------------------------- keys
 
+    def finish_screen(self):
+        """Add the screen just left to the running average of best favours."""
+        values = [i["value"] for i in self.items if i["value"] is not None]
+        if values:
+            self.stats["best_sum"] += min(max(values), float(self.cfg.get("chase_min_div", 100)))
+            self.stats["best_n"] += 1
+
+    def average_best(self):
+        """Your typical best favour per screen (chase items capped), or None."""
+        n = self.stats.get("best_n", 0)
+        return self.stats["best_sum"] / n if n >= 5 else None
+
+    def reroll_advice(self):
+        """'reroll', 'keep' or None, comparing this screen with your average."""
+        avg = self.average_best()
+        best = self.best()
+        if avg is None or not best or best["value"] is None:
+            return None
+        if best["tag"] == "CHASE":
+            return "keep"
+        return "reroll" if best["value"] < avg else "keep"
+
     def new_screen(self, now=None):
         now = now or time.time()
+        self.finish_screen()
         self.items = []
         self.screen += 1
         self.session["screens"] += 1
@@ -209,6 +234,8 @@ class RitualState:
         self.save_stats()
 
     def next_map(self, now=None):
+        self.finish_screen()
+        self.save_stats()
         self.map += 1
         self.session["maps"] += 1
         self.items = []

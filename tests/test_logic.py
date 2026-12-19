@@ -173,6 +173,19 @@ class RitualTests(unittest.TestCase):
         self.assertEqual(again.stats["seen"]["Mageblood"], 1)
         self.assertEqual(again.stats["screens"], 1)
 
+    def test_reroll_advice_uses_your_average(self):
+        omen = "Item Class: Stackable Currency\nRarity: Currency\nOmen of Light\n--------\n"
+        junk = "Item Class: Belts\nRarity: Rare\nRusty Junk\n--------\n"
+        for _ in range(6):                     # six screens with a 10 div favour
+            self.rt.new_screen()
+            self.rt.last_clip = None
+            self.rt.add_text(omen)
+        self.rt.new_screen()                   # finishes the sixth screen
+        self.assertAlmostEqual(self.rt.average_best(), 10.0)
+        self.rt.prices.data["prices"]["Rusty Junk"] = 0.5
+        self.rt.add_text(junk)
+        self.assertEqual(self.rt.reroll_advice(), "reroll")
+
     def test_cost_from_ocr_boxes(self):
         boxes = [{"text": "Tribute", "xc": 100, "yc": 50, "y0": 40, "y1": 60},
                  {"text": "1,400", "xc": 160, "yc": 51, "y0": 41, "y1": 61}]
