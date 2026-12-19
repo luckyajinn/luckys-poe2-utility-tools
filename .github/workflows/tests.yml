@@ -1,0 +1,22 @@
+name: tests
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install requirements
+        run: python -m pip install -r requirements.txt
+      - name: Unit tests
+        run: python -m unittest discover tests -v
+      - name: Import every module on Windows
+        run: python -c "import luckys_tools.ui, luckys_tools.ritual, luckys_tools.updater, luckys_tools.exchange, luckys_tools.logbook; import launch; print('imports ok')"
+      - name: Read the sample logbook screenshot
+        run: python -m luckys_tools --test-logbook docs/samples/logbook_map.png
