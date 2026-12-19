@@ -216,6 +216,15 @@ class RitualTests(unittest.TestCase):
         self.assertEqual(self.rt.chase_eta(2), "1 in 1,000 screens, about 20.0 h each")
         self.assertEqual(self.rt.chase_eta(0), "none in 2,000 screens over 40.0 h")
 
+    def test_chase_odds(self):
+        self.rt.stats.update(screens=100)
+        self.assertIsNone(self.rt.chase_odds("Mageblood", 0))       # too few screens
+        self.rt.stats.update(screens=3000, last_screen={"Mageblood": 2500})
+        self.assertEqual(self.rt.chase_odds("Headhunter", 0), "likely rarer than 1 in 1,000 screens")
+        text = self.rt.chase_odds("Mageblood", 2)
+        self.assertIn("500 screens since the last one", text)
+        self.assertIn("% chance in the next 100 screens", text)
+
     def test_cost_from_ocr_boxes(self):
         boxes = [{"text": "Tribute", "xc": 100, "yc": 50, "y0": 40, "y1": 60},
                  {"text": "1,400", "xc": 160, "yc": 51, "y0": 41, "y1": 61}]

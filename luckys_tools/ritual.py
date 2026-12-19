@@ -10,6 +10,7 @@ Prices come from poe.ninja's public PoE2 economy data, in Divine Orbs.
 
 import csv
 import json
+import math
 import re
 import threading
 import time
@@ -190,6 +191,34 @@ def cost_from_boxes(boxes):
     return None
 
 
+# ---------------------------------------------------------------- odds
+
+def _poisson_cdf(k, lam):
+    term = total = math.exp(-lam)
+    for i in range(1, k + 1):
+        term *= lam / i
+        total += term
+    return total
+
+
+def poisson_range(count, tail=0.025):
+    """Exact two-sided 95% range for a Poisson mean after seeing `count` events."""
+    def solve(f, lo, hi):
+        for _ in range(100):
+            mid = (lo + hi) / 2
+            if f(mid):
+                hi = mid
+            else:
+                lo = mid
+        return (lo + hi) / 2
+    upper_cap = count * 10 + 20
+    # lower: the smallest mean where seeing >= count is at least 2.5% likely
+    low = solve(lambda m: 1 - _poisson_cdf(count - 1, m) >= tail, 0.0, upper_cap)
+    # upper: the largest mean where seeing <= count is still at least 2.5% likely
+    high = solve(lambda m: _poisson_cdf(count, m) <= tail, 0.0, upper_cap)
+    return low, high
+
+
 # ---------------------------------------------------------------- state
 
 class RitualState:
@@ -210,6 +239,7 @@ class RitualState:
         self.stats.setdefault("best_sum", 0.0)     # best favour value per finished screen
         self.stats.setdefault("best_n", 0)
         self.stats.setdefault("active_seconds", 0.0)   # time spent between favour screens
+        self.stats.setdefault("last_screen", {})       # screen number a chase item was last seen
         self.last_activity = None
         self.armed_until = 0.0
         self.last_clip = None
@@ -262,6 +292,26 @@ class RitualState:
         if hours >= 0.5:
             text += f", about {hours / count:.1f} h each"
         return text
+
+    def chase_odds(self, name, count):
+        """A second line of honest numbers for a chase item, or None.
+
+        Gives the exact 95% Poisson range for how many screens one sighting
+        takes, the chance of at least one in the next 100 screens at your
+        rate, and the current dry streak.
+        """
+        n = self.stats["screens"]
+        if n < 200:
+            return None
+        if not count:
+            return f"likely rarer than 1 in {n / 3:,.0f} screens"
+        lo, hi = poisson_range(count)
+        parts = [f"likely 1 in {n / hi:,.0f} to 1 in {n / lo:,.0f}",
+                 f"{(1 - (1 - count / n) ** 100) * 100:.0f}% chance in the next 100 screens"]
+        last = self.stats["last_screen"].get(name)
+        if last is not None:
+            parts.append(f"{n - last:,} screens since the last one")
+        return "; ".join(parts)
 
     def new_screen(self, now=None):
         now = now or time.time()
@@ -329,6 +379,8 @@ class RitualState:
         self.session["items"] += 1
         self.stats["items"] += 1
         self.stats["seen"][info["name"]] = self.stats["seen"].get(info["name"], 0) + 1
+        if info["name"] in CHASE_NAMES or info["tag"] == "CHASE":
+            self.stats["last_screen"][info["name"]] = self.stats["screens"]
         if info["value"]:
             self.session["best"] = max(self.session["best"], info["value"])
         self.save_stats()

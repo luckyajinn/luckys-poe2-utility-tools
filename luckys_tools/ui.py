@@ -1041,6 +1041,10 @@ class App:
         for name, count in record:
             self.kv_row(self.more, name, rt.chase_eta(count),
                         GRADE_COLORS["S"] if count else TEXT)
+            odds = rt.chase_odds(name, count)
+            if odds:
+                tk.Label(self.more, text="  " + odds, bg=BG, fg=FAINT, font=font(8), anchor="w",
+                         justify="left", wraplength=self.wrap).pack(fill="x")
         tk.Label(self.more, text=f"{rt.stats['items']:,} favours logged to data/ritual_log.csv.",
                  bg=BG, fg=FAINT, font=font(8), anchor="w").pack(fill="x", pady=(self.px(4), 0))
 
