@@ -1,6 +1,6 @@
 # Lucky's POE2 Utility Tools
 
-A small always-on-top overlay for Path of Exile 2 with two read-only tools:
+A small always-on-top overlay for Path of Exile 2 with three read-only tools:
 
 - **Exchange:** reads the Currency Exchange with OCR when you press a hotkey,
   keeps each rate for a few minutes, and shows the best currency loop and its
@@ -116,6 +116,39 @@ rumour, use Settings, Edit grades, and write entries like:
 | F5 | auto read on or off |
 | F2 | new section (while Logbook is on screen) |
 
+## Ritual
+
+Prices your Ritual favours and keeps a long-term record of what you see, so
+you learn your own odds for Mageblood, Headhunter and other chase items.
+
+1. Open a Ritual altar. When the favours show, press **F7** (new screen).
+   Press F7 again after every reroll.
+2. Hover each favour and press **Ctrl+C**. That is the game's own item copy;
+   the app reads the item text from the clipboard. It only reads the
+   clipboard for 5 minutes after F7, so other copies are left alone.
+3. Each favour gets a tag:
+   - **CHASE**: Mageblood, Headhunter, or anything worth 100 Divine or more.
+     The window flashes and beeps. If you cannot afford it, defer it.
+   - **BUY**: worth at least 1 Divine. The best one is shown large, ranked by
+     Divine per 100 Tribute when the cost is known.
+   - **SKIP**: worth less. If everything is SKIP, reroll if you can.
+4. Press **F8** when you move to the next map.
+
+Prices come from poe.ninja's public PoE2 data and refresh every hour. The
+Tribute cost is read from the tooltip with OCR when the tooltip shows it;
+otherwise favours are ranked by value alone.
+
+The expanded view shows this session (maps, favour screens, best favour) and
+the all-time count of each chase item against the number of favour screens
+you have seen. Every copied favour is logged to `data/ritual_log.csv`, with
+totals in `data/ritual_stats.json`.
+
+| Key | Action |
+| --- | --- |
+| F7 | new favour screen (altar opened or rerolled) |
+| F8 | next map |
+| Ctrl+C | over a favour: the game copies it, the app reads it |
+
 ## Settings
 
 Changes save as soon as you make them. You can rebind every hotkey: click the
@@ -162,8 +195,8 @@ py -3 -m luckys_tools --test-logbook shot.png
 
 Python with tkinter for the window, `mss` for screenshots, RapidOCR
 (ONNX Runtime) for text recognition, and `pynput` for global hotkeys. All
-processing happens on your PC. The only network request is the optional
-update check.
+processing happens on your PC. Network requests: the optional update check
+(api.github.com) and Ritual prices (poe.ninja). Nothing about you is sent.
 
 ## License
 

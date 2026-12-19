@@ -42,7 +42,49 @@ def fill(app, argv):
         lb.handle({"rumours": ["Cold as ice", "Sulphite", "A good fellow"],
                    "logbook": "Olroth's Logbook", "pos": (400, 300)}, True, now)
     lb.set_auto("--auto" in argv)
+    if "--ritual" in argv:
+        fill_ritual(app, now, chase="--chase" in argv)
     if "--settings" in argv:
         app.root.after(300, app.open_settings)
     if "--logbook" in argv:
         app.view = "lb"
+
+
+def item_text(cls, rarity, name, base=None, stack=None):
+    lines = [f"Item Class: {cls}", f"Rarity: {rarity}", name]
+    if base:
+        lines.append(base)
+    lines.append("--------")
+    if stack:
+        lines.append(f"Stack Size: {stack}/10")
+    return "\n".join(lines)
+
+
+def fill_ritual(app, now, chase=False):
+    import tempfile
+    from pathlib import Path
+    from . import ritual
+    tmp = Path(tempfile.gettempdir())
+    ritual.LOG_PATH = tmp / "luckys_demo_ritual.csv"
+    ritual.STATS_PATH = tmp / "luckys_demo_stats.json"
+    app.prices.data = {"league": "Demo", "time": now - 720, "prices": {
+        "Omen of Dextral Exaltation": 6.5, "Astramentis": 9.0, "Omen of Amelioration": 0.2,
+        "Mageblood": 404.0, "Divine Orb": 1.0, "Headhunter": 400.0}}
+    rt = app.rt
+    rt.stats = {"screens": 1903, "items": 6120, "seen": {"Mageblood": 1, "Astramentis": 9}}
+    rt.map, rt.session = 12, {"screens": 130, "items": 410, "maps": 12, "best": 38.5}
+    rt.new_screen(now)
+    texts = [item_text("Stackable Currency", "Currency", "Omen of Dextral Exaltation", stack=1),
+             item_text("Amulets", "Unique", "Astramentis", "Onyx Amulet"),
+             item_text("Stackable Currency", "Currency", "Omen of Amelioration", stack=1),
+             item_text("Belts", "Rare", "Doom Cord", "Heavy Belt")]
+    costs = [1400, 3800, 600, 200]
+    if chase:
+        texts = [item_text("Belts", "Unique", "Mageblood", "Utility Belt"),
+                 item_text("Stackable Currency", "Currency", "Divine Orb", stack=3)]
+        costs = [9500, 2100]
+    for t, c in zip(texts, costs):
+        item = rt.add_text(t, now)
+        if item:
+            item["cost"] = c
+    app.view = "rt"

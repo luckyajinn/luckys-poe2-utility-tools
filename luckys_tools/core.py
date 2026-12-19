@@ -36,6 +36,11 @@ DEFAULT_CONFIG = {
     # logbook
     "auto_interval_seconds": 1.5,
     "auto_off_minutes": 5,
+    # ritual
+    "league": "",                # empty: the current league from poe.ninja
+    "buy_min_div": 1.0,          # favours worth at least this are marked BUY
+    "chase_min_div": 100,        # favours worth at least this count as chase items
+    "ritual_read_cost": True,    # read the Tribute cost from the tooltip with OCR
     # updates
     "check_updates": True,
     "auto_update": True,
@@ -48,6 +53,8 @@ DEFAULT_CONFIG = {
         "lb_auto": "<f5>",
         "lb_reset": "<f2>",      # shared with cx_clear: acts on the view on screen
         "app_toggle": "<f6>",
+        "rt_screen": "<f7>",
+        "rt_map": "<f8>",
     },
 }
 
@@ -59,6 +66,8 @@ HOTKEY_LABELS = {
     "lb_auto": "Logbook: auto read on/off",
     "lb_reset": "Logbook: new section",
     "app_toggle": "Show or hide the window",
+    "rt_screen": "Ritual: new favour screen",
+    "rt_map": "Ritual: next map",
 }
 
 
@@ -176,6 +185,7 @@ def capture(monitor=1, region=None):
 
 
 _ocr_engine = None
+_ocr_lock = __import__("threading").Lock()
 
 
 def ocr_ready():
@@ -185,10 +195,11 @@ def ocr_ready():
 def ocr_boxes(img):
     """Return a list of dicts: text, x0, y0, x1, y1, xc, yc."""
     global _ocr_engine
-    if _ocr_engine is None:
-        from rapidocr_onnxruntime import RapidOCR
-        _ocr_engine = RapidOCR()
-    result, _ = _ocr_engine(img)
+    with _ocr_lock:                  # one OCR at a time across threads
+        if _ocr_engine is None:
+            from rapidocr_onnxruntime import RapidOCR
+            _ocr_engine = RapidOCR()
+        result, _ = _ocr_engine(img)
     boxes = []
     for pts, text, _score in result or []:
         xs = [p[0] for p in pts]
@@ -202,6 +213,21 @@ def ocr_boxes(img):
 def norm(text):
     """Letters only, lower case. OCR noise in spaces and punctuation drops out."""
     return re.sub(r"[^a-z]", "", text.lower())
+
+
+def cursor_pos():
+    """Mouse position on Windows, or None elsewhere."""
+    try:
+        import ctypes
+
+        class POINT(ctypes.Structure):
+            _fields_ = [("x", ctypes.c_long), ("y", ctypes.c_long)]
+        pt = POINT()
+        if ctypes.windll.user32.GetCursorPos(ctypes.byref(pt)):
+            return pt.x, pt.y
+    except Exception:
+        pass
+    return None
 
 
 def load_image(path):

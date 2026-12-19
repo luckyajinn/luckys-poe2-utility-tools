@@ -15,10 +15,11 @@ import tkinter as tk
 
 from . import __version__
 from .core import (DATA_DIR, HOTKEY_LABELS, RUMOURS_PATH, capture, hotkey_conflicts,
-                   hotkey_label, is_windows, resolve_hotkey, ocr_boxes, ocr_ready, save_config)
+                   hotkey_label, is_windows, resolve_hotkey, cursor_pos, ocr_boxes, ocr_ready, save_config)
 from .exchange import (ExchangeState, clock, fmt_num, parse_exchange, rate_text,
                        region_from_boxes, route_text, run_text, short)
 from .logbook import LogbookState, parse_panel
+from .ritual import Prices, RitualState, cost_from_boxes
 
 # ---------------------------------------------------------------- theme
 
@@ -94,6 +95,10 @@ class App:
         self.demo = demo
         self.cx = ExchangeState(cfg)
         self.lb = LogbookState(cfg, rumours)
+        self.prices = Prices(cfg)
+        self.rt = RitualState(cfg, self.prices)
+        self.last_clip_poll = 0.0
+        self.last_price_try = 0.0
         self.events = queue.Queue()
         self.busy = None              # "cx" or "lb" while a read runs
         self.busy_action = None
@@ -168,10 +173,7 @@ class App:
         self.set_error(f"Internal error, see data/error.log: {val}")
 
     def set_error(self, msg):
-        if self.view == "cx":
-            self.cx.error = msg
-        else:
-            self.lb.error = msg
+        {"cx": self.cx, "lb": self.lb, "rt": self.rt}[self.view].error = msg
 
     def apply_window_settings(self):
         self.root.attributes("-topmost", bool(self.cfg["always_on_top"]))
@@ -187,7 +189,7 @@ class App:
         h.pack(fill="x")
         tk.Frame(self.shell, bg=LINE, height=1).pack(fill="x")
         self.tabs = {}
-        for key, label in (("cx", "Exchange"), ("lb", "Logbook")):
+        for key, label in (("cx", "Exchange"), ("lb", "Logbook"), ("rt", "Ritual")):
             t = tk.Label(h, text=label, bg=HEAD, fg=DIM, font=font(10),
                          padx=self.px(8), pady=self.px(2), cursor="hand2",
                          highlightthickness=1, highlightbackground=HEAD)
@@ -268,9 +270,9 @@ class App:
 
     def draw_footer(self):
         hk = self.cfg["hotkeys"]
-        items = ([("cx_read", "read"), ("cx_clear", "clear"), ("cx_calibrate", "recalibrate")]
-                 if self.view == "cx" else
-                 [("lb_read", "read"), ("lb_auto", "auto"), ("lb_reset", "new section")])
+        items = {"cx": [("cx_read", "read"), ("cx_clear", "clear"), ("cx_calibrate", "recalibrate")],
+                 "lb": [("lb_read", "read"), ("lb_auto", "auto"), ("lb_reset", "new section")],
+                 "rt": [("rt_screen", "new screen"), ("rt_map", "next map")]}[self.view]
         if not (self.update or self.updated_version):
             self.footer_note.config(text=f"{hotkey_label(hk['app_toggle'])} hide", fg=FAINT)
         sig = ("footer", self.view, tuple(hk[a] for a, _ in items))
@@ -470,6 +472,7 @@ class App:
             self.last_auto = now
             self.start_read("lb_auto_read")
 
+        self.poll_ritual(now)
         loops = self.cx.loops(now)
         if self.cx.new_alerts(loops):
             self.alert_until = now + 1.6
@@ -487,11 +490,18 @@ class App:
                 return
             if self.cfg.get("show_on_read", True):
                 self.unhide()
-            if ev.startswith("cx"):
-                self.show("cx")
-            else:
-                self.show("lb")
-            if ev == "cx_clear":
+            self.show(ev[:2])
+            if ev == "rt_screen":
+                self.rt.new_screen(now)
+                try:                   # an item copied before the key does not count
+                    self.rt.last_clip = self.root.clipboard_get()
+                except tk.TclError:
+                    pass
+                self.flash_until = now + 0.3
+            elif ev == "rt_map":
+                self.rt.next_map(now)
+                self.flash_until = now + 0.3
+            elif ev == "cx_clear":
                 self.cx.clear()
             elif ev == "lb_reset":
                 self.lb.reset()
@@ -509,10 +519,16 @@ class App:
                 self.show("lb")
                 self.start_read(ev[1], ev[2])
             return
+        if kind == "rt_cost":
+            self.rt.set_cost(ev[1], ev[2])
+            self.sig.pop("hero", None)
+            self.sig.pop("more", None)
+            return
         if kind == "updated":
             self.updated_version = ev[1]
             idle = (not self.busy and self.cx.last is None and self.lb.last is None
-                    and not self.cx.edges and not self.lb.auto)
+                    and not self.cx.edges and not self.lb.auto and not self.rt.items
+                    and not self.rt.armed(now))
             if idle and now - self.started < 60:
                 self.restart_app()     # nothing in use yet: restart straight away
                 return
@@ -551,6 +567,54 @@ class App:
         elif kind == "lb_none":
             self.lb.no_panel(ev[1], ev[2])
 
+    # ------------------------------------------------------------ ritual
+
+    def poll_ritual(self, now):
+        # prices: on first use, then hourly; retry a failure after 5 minutes
+        wanted = self.view == "rt" or self.rt.armed(now)
+        if wanted and not self.demo and self.prices.stale(now) and not self.prices.busy \
+                and now - self.last_price_try > 300:
+            self.last_price_try = now
+            self.prices.refresh_async()
+        stamp = self.prices.data and self.prices.data["time"]
+        if stamp != getattr(self, "price_stamp", None):
+            self.price_stamp = stamp
+            self.rt.reprice()
+        if not self.rt.armed(now) or now - self.last_clip_poll < 0.3:
+            return
+        self.last_clip_poll = now
+        try:
+            text = self.root.clipboard_get()
+        except tk.TclError:
+            return
+        item = self.rt.add_text(text, now)
+        if not item:
+            return
+        if self.cfg.get("show_on_read", True):
+            self.unhide()
+        self.show("rt")
+        self.flash_until = now + 0.3
+        if item["tag"] == "CHASE":
+            self.alert_until = now + 3.0
+            self.beep()
+        if self.cfg.get("ritual_read_cost", True) and not item.get("cost") and not self.demo:
+            pos = cursor_pos()
+            if pos:
+                threading.Thread(target=self.read_cost, args=(item, pos), daemon=True).start()
+
+    def read_cost(self, item, pos):
+        """OCR the tooltip around the mouse for a Tribute cost."""
+        try:
+            half = int(600 * self.scale)
+            region = {"left": max(0, pos[0] - half), "top": max(0, pos[1] - half),
+                      "width": 2 * half, "height": 2 * half}
+            img, _ = capture(int(self.cfg["monitor"]), region)
+            cost = cost_from_boxes(ocr_boxes(img))
+            if cost:
+                self.events.put(("rt_cost", item, cost))
+        except Exception:
+            pass
+
     def beep(self):
         try:
             import winsound
@@ -574,6 +638,8 @@ class App:
         self.draw_footer()
         if self.view == "cx":
             self.draw_exchange(now, loops)
+        elif self.view == "rt":
+            self.draw_ritual(now)
         else:
             self.draw_logbook(now)
         for fn in self.live:
@@ -583,6 +649,17 @@ class App:
         if self.busy == self.view and self.busy_action != "lb_auto_read":
             waiting = f" +{len(self.jobs)}" if self.jobs else ""
             return ("LOADING OCR" if not ocr_ready() else "READING") + waiting, GOLD
+        if self.view == "rt":
+            best = self.rt.best()
+            if best and best["tag"] == "CHASE":
+                return best["name"].upper()[:18], GRADE_COLORS["S"]
+            if self.rt.items:
+                return f"{len(self.rt.items)} FAVOUR{'S' if len(self.rt.items) != 1 else ''}", GOOD
+            if self.rt.armed(now):
+                return "COPY FAVOURS", GOLD
+            if self.prices.busy:
+                return "PRICES", GOLD
+            return "READY", DIM
         if self.view == "cx":
             if self.cx.error:
                 return "NO READ", BAD
@@ -783,6 +860,119 @@ class App:
                 lbl.config(bg=color if alert else PANEL, fg=PANEL if alert else color)
             self.add_live("hero", upd)
 
+    # ------------------------------------------------------------ ritual view
+
+    def draw_ritual(self, now):
+        rt = self.rt
+        keys = self.cfg["hotkeys"]
+        k_screen = hotkey_label(keys["rt_screen"])
+        best = rt.best()
+        if not best:
+            if rt.armed(now):
+                self.hero_message(("rt-armed",), "\u2022", GOLD, "Copy each favour",
+                                  "Hover a favour and press Ctrl+C. Do it for every favour "
+                                  "worth checking. Copies are read for 5 minutes.")
+            else:
+                self.hero_message(("rt-idle", self.prices.error), "\u2022", FAINT,
+                                  "Open a Ritual altar",
+                                  f"Press {k_screen} when the favours show (and after each "
+                                  f"reroll), then hover each favour and press Ctrl+C.")
+        else:
+            sig = ("rt", best["name"], best["tag"], best.get("cost"), best["value"])
+            if self.rebuild("hero", sig):
+                clear(self.hero)
+                if best["tag"] == "CHASE":
+                    big, color = "\u2605", GRADE_COLORS["S"]
+                    title = f"{best['name']} is on offer"
+                    detail = div_text(best["value"])
+                elif best["tag"] == "BUY":
+                    big, color = "BUY", GOOD
+                    title = best["name"]
+                    detail = div_text(best["value"])
+                else:
+                    big, color = "SKIP", DIM
+                    title = "Nothing worth buying"
+                    detail = "Reroll if you have a reroll left."
+                if best["tag"] != "SKIP" and best.get("cost") and best["value"]:
+                    detail += (f". {best['cost']:,} Tribute, "
+                               f"{best['value'] / best['cost'] * 100:.2f} div per 100")
+                if best["tag"] == "CHASE":
+                    detail += ". If you cannot afford it, defer it"
+                if best["tag"] != "SKIP":
+                    detail += "."
+                tk.Label(self.hero, text=big, bg=PANEL, fg=color, font=font(24, "bold"),
+                         padx=self.px(10)).pack(side="left", pady=self.px(8))
+                col = tk.Frame(self.hero, bg=PANEL)
+                col.pack(side="left", fill="x", expand=True, pady=self.px(8),
+                         padx=(0, self.px(10)))
+                wrap = self.wrap - self.px(110)
+                tk.Label(col, text=title, bg=PANEL, fg=TEXT, font=font(10, "bold"), anchor="w",
+                         justify="left", wraplength=wrap).pack(fill="x")
+                tk.Label(col, text=detail, bg=PANEL, fg=DIM, font=font(9), anchor="w",
+                         justify="left", wraplength=wrap).pack(fill="x")
+
+        # favours on this screen, then the session line
+        ranked = rt.ranked()
+        sig = ("rt-sub", tuple((i["name"], i["tag"], i.get("cost"), i["value"]) for i in ranked),
+               rt.map, rt.session["screens"], self.prices.data and int(self.prices.data["time"]),
+               self.prices.error)
+        if self.rebuild("sub", sig):
+            clear(self.sub)
+            tag_colors = {"CHASE": GRADE_COLORS["S"], "BUY": GOOD, "SKIP": "#4a443e"}
+            for i in ranked:
+                row = tk.Frame(self.sub, bg=BG)
+                row.pack(fill="x", pady=(self.px(3), 0))
+                tk.Label(row, text=i["tag"], bg=tag_colors[i["tag"]],
+                         fg=DIM if i["tag"] == "SKIP" else "#141210", font=font(7, "bold"),
+                         width=6).pack(side="left")
+                stack = f" x{i['stack']}" if i["stack"] > 1 else ""
+                tk.Label(row, text=i["name"] + stack, bg=BG,
+                         fg=DIM if i["tag"] == "SKIP" else TEXT,
+                         font=font(9)).pack(side="left", padx=(self.px(6), 0))
+                if i.get("cost"):
+                    tk.Label(row, text=f"{i['cost']:,}", bg=BG, fg=FAINT, font=font(8),
+                             width=6, anchor="e").pack(side="right")
+                tk.Label(row, text=div_text(i["value"], short=True), bg=BG, fg=DIM,
+                         font=font(9)).pack(side="right")
+            line = tk.Frame(self.sub, bg=BG)
+            line.pack(fill="x", pady=(self.px(6), 0))
+            tk.Label(line, text=f"Map {rt.map}, screen {rt.session['screens']}.", bg=BG, fg=DIM,
+                     font=font(9)).pack(side="left")
+            if self.prices.error:
+                note, color = "No prices", BAD
+            elif self.prices.data:
+                note, color = f"Prices {int(self.prices.age(now) // 60)} min old", FAINT
+            else:
+                note, color = "Loading prices", FAINT
+            tk.Label(line, text=note, bg=BG, fg=color, font=font(8)).pack(side="right")
+
+        if not self.cfg["expanded"]:
+            if self.rebuild("more", ("rt-compact",)):
+                clear(self.more)
+            return
+        record = rt.chase_record()
+        sig = ("rt-more", tuple(rt.session.items()), tuple(record), rt.stats["screens"])
+        if not self.rebuild("more", sig):
+            return
+        clear(self.more)
+        self.section_title(self.more, "This session", f"{rt.session['maps']} maps")
+        for label, value in (("Favour screens (with rerolls)", f"{rt.session['screens']:,}"),
+                             ("Favours copied", f"{rt.session['items']:,}"),
+                             ("Best favour seen", div_text(rt.session["best"] or None))):
+            self.kv_row(self.more, label, value)
+        self.section_title(self.more, "Chase items seen", "All time")
+        for name, count in record:
+            self.kv_row(self.more, name, f"{count} in {rt.stats['screens']:,} screens",
+                        GRADE_COLORS["S"] if count else TEXT)
+        tk.Label(self.more, text=f"{rt.stats['items']:,} favours logged to data/ritual_log.csv.",
+                 bg=BG, fg=FAINT, font=font(8), anchor="w").pack(fill="x", pady=(self.px(4), 0))
+
+    def kv_row(self, parent, label, value, color=TEXT):
+        row = tk.Frame(parent, bg=BG)
+        row.pack(fill="x", pady=self.px(1))
+        tk.Label(row, text=label, bg=BG, fg=TEXT, font=font(9)).pack(side="left")
+        tk.Label(row, text=value, bg=BG, fg=color, font=font(9)).pack(side="right")
+
     # ------------------------------------------------------------ logbook view
 
     def draw_logbook(self, now):
@@ -912,6 +1102,15 @@ class Settings:
         self.number("Turn auto read off after idle (minutes, 0 = never)", "auto_off_minutes",
                     float, 0, 600)
 
+        self.group("Ritual")
+        self.number("Mark favours worth at least this as BUY (Divine)", "buy_min_div",
+                    float, 0, 100000)
+        self.number("Count favours worth at least this as chase (Divine)", "chase_min_div",
+                    float, 1, 100000)
+        self.toggle("Read the Tribute cost from the tooltip (OCR)", "ritual_read_cost")
+        self.text_field("League for prices (empty = current)", "league",
+                        after=app.prices.refresh_async)
+
         self.group("Hotkeys")
         tk.Label(body, text="Click a key, then press the new one. Esc cancels. Exchange and "
                             "Logbook can share keys: a shared key acts on the view on screen. "
@@ -993,6 +1192,27 @@ class Settings:
                 self.app.cfg[key] = val
                 self.app.save()
                 self.app.sig.clear()
+                if after:
+                    after()
+                self.say("Saved.", GOOD)
+        e.bind("<Return>", apply)
+        e.bind("<FocusOut>", apply)
+
+    def text_field(self, label, key, after=None):
+        row = tk.Frame(self.body, bg=BG)
+        row.pack(fill="x", pady=self.app.px(1))
+        tk.Label(row, text=label, bg=BG, fg=TEXT, font=font(9)).pack(side="left")
+        var = tk.StringVar(value=str(self.app.cfg.get(key) or ""))
+        e = tk.Entry(row, textvariable=var, width=16, bg="#0f0e0d", fg=TEXT,
+                     insertbackground=TEXT, relief="flat", font=(MONO, 9),
+                     highlightthickness=1, highlightbackground=LINE, highlightcolor=GOLD)
+        e.pack(side="right")
+
+        def apply(_e=None):
+            val = var.get().strip()
+            if val != (self.app.cfg.get(key) or ""):
+                self.app.cfg[key] = val
+                self.app.save()
                 if after:
                     after()
                 self.say("Saved.", GOOD)
@@ -1173,6 +1393,15 @@ class Settings:
     def close(self):
         self.win.focus_set()      # commit a field that is still being edited
         self.win.after(50, self.win.destroy)
+
+
+def div_text(value, short=False):
+    if value is None:
+        return "no price"
+    if value < 0.1:
+        return "<0.1 div"
+    text = f"{value:,.0f}" if value >= 100 else f"{value:.1f}"
+    return f"{text} div" if short else f"About {text} Divine"
 
 
 def set_icon(window):
