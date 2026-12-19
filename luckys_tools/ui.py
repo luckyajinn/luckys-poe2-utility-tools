@@ -150,6 +150,11 @@ class App:
 
         self.update = None            # newer release, if one was found
         self.updated_version = None   # installed in the background, needs a restart
+        seen = cfg.get("seen_version") or ""
+        self.whats_new = bool(seen) and seen != __version__ and not demo
+        if seen != __version__ and not demo:
+            cfg["seen_version"] = __version__
+            self.save()
         self.started = time.time()
         if not demo:
             self.start_hotkeys()
@@ -266,6 +271,12 @@ class App:
             self.hide()
 
     def footer_click(self, _e=None):
+        if self.whats_new and not (self.update or self.updated_version):
+            import webbrowser
+            from .updater import REPO
+            webbrowser.open(f"https://github.com/{REPO}/blob/main/CHANGELOG.md")
+            self.whats_new = False
+            return
         if self.updated_version:
             self.restart_app()
         elif self.update:
@@ -276,8 +287,12 @@ class App:
         items = {"cx": [("cx_read", "read"), ("cx_clear", "clear"), ("cx_calibrate", "recalibrate")],
                  "lb": [("lb_read", "read"), ("lb_auto", "auto"), ("lb_reset", "new section")],
                  "rt": [("rt_screen", "new screen"), ("rt_map", "next map")]}[self.view]
-        if not (self.update or self.updated_version):
-            self.footer_note.config(text=f"{hotkey_label(hk['app_toggle'])} hide", fg=FAINT)
+        if self.whats_new and not (self.update or self.updated_version):
+            self.footer_note.config(text=f"updated to {__version__}: what's new", fg=GOLD,
+                                    cursor="hand2")
+        elif not (self.update or self.updated_version):
+            self.footer_note.config(text=f"{hotkey_label(hk['app_toggle'])} hide", fg=FAINT,
+                                    cursor="")
         sig = ("footer", self.view, tuple(hk[a] for a, _ in items))
         if self.sig.get("footer") == sig:
             return

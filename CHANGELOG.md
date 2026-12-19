@@ -1,0 +1,48 @@
+# Changelog
+
+## 1.2.1
+- After an update, the bottom bar shows "what's new" and opens this list.
+- Tests run on Windows on every change (GitHub Actions).
+
+## 1.2.0
+- Updates are safer: the previous version is kept, and if a new version crashes
+  twice while starting, the app goes back to the previous one by itself.
+- Only one copy of the app runs at a time.
+- Exchange: "Start runs with" setting, so run sizes start from the currency you
+  hold. Alerts fire again for a loop that expired and came back. Clocks and chat
+  timestamps on screen can no longer be read as a market ratio.
+- Ritual: reroll advice based on your own average screen. A favour copied again
+  on a later screen (for example a deferred one) still counts. Only unique and
+  currency copies count as favours. Favours are logged with their final cost.
+- Logbook: S and A island counts for the current section. A rumours CSV that is
+  open in Excel no longer stops the app.
+- Closing Settings while a hotkey rebind waits no longer grabs your next key.
+- Hand-edited or damaged settings fall back to defaults instead of crashing.
+- The installer keeps your settings on reinstall and finds the running app.
+
+## 1.1.0
+- Ritual tab: price favours copied with Ctrl+C (poe.ninja), CHASE / BUY / SKIP
+  tags, chase item alerts, session and all-time tracking.
+
+## 1.0.6
+- Exchange suggests run sizes: fewest items, and an even ending with nothing
+  left over.
+
+## 1.0.5
+- Windows installer with Start menu, desktop and sign-in shortcuts, and an
+  uninstaller.
+
+## 1.0.4
+- F6 shows or hides the window. The window never takes focus from the game.
+
+## 1.0.3
+- Updates install themselves.
+
+## 1.0.2
+- Logbook reads the map version of the Island Rumours panel.
+
+## 1.0.1
+- Logbook screenshots are taken the moment you press the key. F1 to F5 defaults.
+
+## 1.0.0
+- First release: Exchange loop finder and Logbook rumour grader in one overlay.

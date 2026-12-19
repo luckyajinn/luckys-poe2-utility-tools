@@ -44,6 +44,7 @@ DEFAULT_CONFIG = {
     "ritual_read_cost": True,    # read the Tribute cost from the tooltip with OCR
     # updates
     "check_updates": True,
+    "seen_version": "",          # last version whose "what's new" was shown
     "auto_update": True,
     # hotkeys, pynput format: "<f8>", "<ctrl>+<alt>+r"
     "hotkeys": {
