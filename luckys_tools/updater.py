@@ -65,6 +65,17 @@ def is_newer(release):
 
 def install(release, timeout=60):
     """Download the release and copy it over this folder. Returns a status message."""
+    if PENDING.exists() and (APP_DIR / "luckys_tools.prev").exists():
+        info = {}
+        try:
+            info = json.loads(PENDING.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            pass
+        if info.get("to") != __version__:
+            # An earlier update has not been started yet; installing over it
+            # would replace the only known good copy in luckys_tools.prev.
+            raise RuntimeError("An update is already installed. Restart the app first.")
+        confirm_update()             # this version runs: the backup can go
     req = urllib.request.Request(release["zip"], headers={
         "User-Agent": "luckys-poe2-utility-tools-updater"})
     with urllib.request.urlopen(req, timeout=timeout) as r:
@@ -84,6 +95,12 @@ def install(release, timeout=60):
             raise ValueError("Update archive does not look like this app.")
         src = roots[0]
 
+        # New Python packages first, so a pip failure leaves the old version
+        # untouched and still working.
+        new_reqs = src / "requirements.txt"
+        if new_reqs.exists() and new_reqs.read_text(encoding="utf-8") != old_reqs:
+            install_requirements(new_reqs)
+
         # Replace the code package as a whole, so removed files go away too.
         # The old package is kept as luckys_tools.prev until the new version
         # has run for a while; launch.py rolls back to it after failed starts.
@@ -91,6 +108,11 @@ def install(release, timeout=60):
         backup = APP_DIR / "luckys_tools.prev"
         if backup.exists():
             shutil.rmtree(backup)
+        # Written before the swap: if the PC dies mid-copy, launch.py sees the
+        # marker and a missing package, and restores luckys_tools.prev.
+        DATA_DIR.mkdir(parents=True, exist_ok=True)
+        PENDING.write_text(json.dumps({"from": __version__, "to": release["version"],
+                                       "failures": 0}), encoding="utf-8")
         pkg.rename(backup)
         try:
             shutil.copytree(src / "luckys_tools", pkg)
@@ -98,10 +120,8 @@ def install(release, timeout=60):
             if pkg.exists():
                 shutil.rmtree(pkg)
             backup.rename(pkg)
+            PENDING.unlink()
             raise
-        DATA_DIR.mkdir(parents=True, exist_ok=True)
-        PENDING.write_text(json.dumps({"from": __version__, "to": release["version"],
-                                       "boots": 0}), encoding="utf-8")
 
         for item in src.iterdir():
             if item.name in KEEP or item.name == "luckys_tools":
@@ -114,10 +134,6 @@ def install(release, timeout=60):
             else:
                 shutil.copy2(item, dest)
 
-    new_reqs = (APP_DIR / "requirements.txt").read_text(encoding="utf-8") \
-        if (APP_DIR / "requirements.txt").exists() else ""
-    if new_reqs != old_reqs:
-        install_requirements()
     return f"Updated to {release['version']}. Restart to use it."
 
 
@@ -131,11 +147,11 @@ def python_console_exe():
     return str(exe)
 
 
-def install_requirements():
+def install_requirements(path=None):
     flags = 0x08000000 if is_windows() else 0      # CREATE_NO_WINDOW
     subprocess.run([python_console_exe(), "-m", "pip", "install", "-r",
-                    str(APP_DIR / "requirements.txt")],
-                   cwd=APP_DIR, check=True, creationflags=flags)
+                    str(path or APP_DIR / "requirements.txt")],
+                   cwd=APP_DIR, check=True, creationflags=flags, timeout=600)
 
 
 def confirm_update():
@@ -160,4 +176,8 @@ def launch_command():
 
 def restart():
     """Start a fresh copy of the app. The caller closes this one."""
-    subprocess.Popen(launch_command(), cwd=APP_DIR)
+    import os
+    env = dict(os.environ)
+    env.pop("LUCKYS_LAUNCHED", None)
+    env["LUCKYS_RESTART"] = "1"          # wait for this copy to close
+    subprocess.Popen(launch_command(), cwd=APP_DIR, env=env)

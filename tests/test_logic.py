@@ -239,6 +239,8 @@ class UpdaterTests(unittest.TestCase):
             fake = mock.MagicMock()
             fake.__enter__.return_value.read.return_value = buf.getvalue()
             with mock.patch.object(updater, "APP_DIR", app), \
+                    mock.patch.object(updater, "DATA_DIR", app / "data"), \
+                    mock.patch.object(updater, "PENDING", app / "data" / "pending.json"), \
                     mock.patch.object(updater.urllib.request, "urlopen", return_value=fake), \
                     mock.patch.object(updater, "install_requirements") as pip:
                 updater.install({"zip": "https://example.invalid/x", "version": "9.0.0"})
@@ -246,6 +248,9 @@ class UpdaterTests(unittest.TestCase):
             self.assertTrue((app / "luckys_tools" / "new.py").exists())
             self.assertTrue((app / "data" / "config.json").exists())
             pip.assert_not_called()
+            self.assertTrue((app / "luckys_tools.prev" / "__init__.py").exists())
+            pending = json.loads((app / "data" / "pending.json").read_text())
+            self.assertEqual(pending["to"], "9.0.0")
 
     def test_install_rejects_wrong_archive(self):
         buf = io.BytesIO()
@@ -255,9 +260,53 @@ class UpdaterTests(unittest.TestCase):
         fake.__enter__.return_value.read.return_value = buf.getvalue()
         with tempfile.TemporaryDirectory() as tmp, \
                 mock.patch.object(updater, "APP_DIR", Path(tmp)), \
+                mock.patch.object(updater, "PENDING", Path(tmp) / "pending.json"), \
                 mock.patch.object(updater.urllib.request, "urlopen", return_value=fake):
             with self.assertRaises(ValueError):
                 updater.install({"zip": "https://example.invalid/x", "version": "9.0.0"})
+
+
+class LauncherTests(unittest.TestCase):
+    def make(self, tmp, pending, broken=False, missing=False):
+        import importlib.util
+        root = Path(tmp)
+        (root / "data").mkdir()
+        (root / "luckys_tools.prev").mkdir()
+        (root / "luckys_tools.prev" / "__init__.py").write_text("OLD = True\n")
+        if not missing:
+            (root / "luckys_tools").mkdir()
+            (root / "luckys_tools" / "__init__.py").write_text("NEW = True\n")
+        (root / "data" / "update_pending.json").write_text(json.dumps(pending))
+        launcher = Path(__file__).resolve().parent.parent / "launch.py"
+        spec = importlib.util.spec_from_file_location("launch_under_test", launcher)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        mod.HERE, mod.DATA = root, root / "data"
+        mod.PENDING = root / "data" / "update_pending.json"
+        return mod, root
+
+    def test_rolls_back_after_two_failed_starts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            mod, root = self.make(tmp, {"from": "1.0", "to": "2.0", "failures": 0})
+            self.assertFalse(mod.check_pending_update())
+            mod.record_failure("boom")
+            mod.record_failure("boom")
+            self.assertTrue(mod.check_pending_update())
+            self.assertIn("OLD", (root / "luckys_tools" / "__init__.py").read_text())
+            self.assertEqual((root / "data" / "skip_version.txt").read_text(), "2.0")
+
+    def test_restores_after_interrupted_install(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            mod, root = self.make(tmp, {"from": "1.0", "to": "2.0", "failures": 0}, missing=True)
+            self.assertTrue(mod.check_pending_update())
+            self.assertIn("OLD", (root / "luckys_tools" / "__init__.py").read_text())
+
+    def test_healthy_starts_do_not_roll_back(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            mod, root = self.make(tmp, {"from": "1.0", "to": "2.0", "failures": 0})
+            for _ in range(5):                  # many quick launches, no crash
+                self.assertFalse(mod.check_pending_update())
+            self.assertIn("NEW", (root / "luckys_tools" / "__init__.py").read_text())
 
 
 if __name__ == "__main__":
