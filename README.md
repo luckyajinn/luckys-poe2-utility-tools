@@ -60,6 +60,22 @@ fullscreen game can come out black.
 - The coloured word in the top bar tells you what just happened: `READ 0:04`,
   `NO READ`, `NEW BOOK`, `SEEN BEFORE`, `NO PANEL`, `LOADING OCR`.
 
+## All keys
+
+| Key | Action |
+| --- | --- |
+| F1 | Exchange: read the pair on screen |
+| F2 | Exchange: clear rates, or Logbook: new section (whichever view is open) |
+| F3 | Exchange: recalibrate |
+| F4 | Logbook: read |
+| F5 | Logbook: auto read on or off |
+| F6 | show or hide the window |
+| F7 | Ritual: new favour screen |
+| F8 | Ritual: next map |
+| F9 | price check your next Ctrl+C |
+
+Every key can be changed in Settings.
+
 ## Exchange
 
 1. Open the Currency Exchange and load a pair, for example
