@@ -1,0 +1,244 @@
+"""Tests for the logic modules. Run with: py -3 -m unittest discover tests"""
+
+import io
+import json
+import tempfile
+import time
+import unittest
+import zipfile
+from pathlib import Path
+from unittest import mock
+
+from luckys_tools import core, exchange, logbook, ritual, updater
+
+
+def pair(have, want, have_qty, want_qty, fee=None):
+    return {"have": have, "want": want, "have_qty": have_qty, "want_qty": want_qty,
+            "rate": want_qty / have_qty, "fee": fee,
+            "fee_per_have": fee / have_qty if fee else None}
+
+
+def cfg():
+    return json.loads(json.dumps(core.DEFAULT_CONFIG))
+
+
+class ExchangeTests(unittest.TestCase):
+    def setUp(self):
+        self.state = exchange.ExchangeState(cfg())
+        self.now = time.time()
+        for p in (pair("Divine Orb", "Exalted Orb", 1, 244),
+                  pair("Exalted Orb", "Reaver Catalyst", 40, 1),
+                  pair("Reaver Catalyst", "Divine Orb", 4.5, 1)):
+            self.state.add(p, self.now)
+
+    def test_best_loop_margin(self):
+        best = self.state.loops(self.now)[0]
+        self.assertEqual(best["cycle"], ["Divine Orb", "Exalted Orb", "Reaver Catalyst"])
+        self.assertAlmostEqual(best["margin"], 244 / 40 / 4.5 - 1, places=6)
+
+    def test_rates_expire(self):
+        self.assertEqual(self.state.loops(self.now + 1000), [])
+
+    def test_alert_once(self):
+        loops = self.state.loops(self.now)
+        self.assertEqual(len(self.state.new_alerts(loops)), 1)
+        self.assertEqual(self.state.new_alerts(loops), [])
+
+    def test_progress_names_missing_leg(self):
+        s = exchange.ExchangeState(cfg())
+        s.add(pair("Divine Orb", "Exalted Orb", 1, 244), self.now)
+        s.add(pair("Exalted Orb", "Reaver Catalyst", 40, 1), self.now)
+        self.assertEqual(s.progress(self.now), (2, "Reaver Catalyst", "Divine Orb"))
+
+    def test_plans_whole_items(self):
+        best = self.state.loops(self.now)[0]
+        plans = self.state.plans(best, self.now)
+        self.assertTrue(plans)
+        for run in plans:
+            self.assertGreater(run["profit"], 0)
+            self.assertGreaterEqual(run["keeps"], 0.9)
+            for st in run["steps"]:
+                self.assertIsInstance(st["give"], int)
+                self.assertIsInstance(st["get"], int)
+        even = [r for r in plans if "even" in r["label"]]
+        self.assertTrue(even and not even[0]["leftovers"])
+
+    def test_losing_loop_has_no_plan(self):
+        edges = {("A", "B"): pair("A", "B", 1, 2), ("B", "A"): pair("B", "A", 3, 1)}
+        self.assertEqual(exchange.plan_runs(["A", "B"], edges), [])
+
+    def test_rate_text_shows_the_side_that_is_one(self):
+        self.assertEqual(exchange.rate_text("Divine Orb", "Exalted Orb", 244), "1 Divine = 244 Exalted")
+        self.assertEqual(exchange.rate_text("Exalted Orb", "Reaver Catalyst", 1 / 40),
+                         "40 Exalted = 1 Reaver Catalyst")
+
+
+class LogbookTests(unittest.TestCase):
+    def test_typo_snaps_to_preset(self):
+        for raw, want in (("Warw but risks", "Warm but risky"), ("Cold as lce", "Cold as ice"),
+                          ("Sowethiw' fishs", "Somethin' fishy"), ("A gpod fellow", "A good fellow")):
+            self.assertEqual(logbook.match_rumour(raw, {}), want)
+
+    def test_unknown_text_is_kept(self):
+        self.assertEqual(logbook.match_rumour("Totally different", {}), "Totally different")
+
+    def box(self, text, x, y, w=200, h=30):
+        return {"text": text, "x0": x - w / 2, "x1": x + w / 2, "y0": y - h / 2,
+                "y1": y + h / 2, "xc": x, "yc": y}
+
+    def test_parse_panel_with_requires_label(self):
+        boxes = [self.box("Island Rumours", 800, 160), self.box("Reflective waters...", 800, 210),
+                 self.box("Somethin' fishy...", 800, 260), self.box("Requires:", 800, 380),
+                 self.box("Expedition Logbook", 800, 425)]
+        panel = logbook.parse_panel(boxes)
+        self.assertEqual(panel["rumours"], ["Reflective waters", "Somethin' fishy"])
+        self.assertEqual(panel["logbook"], "Expedition Logbook")
+
+    def test_dedupe_and_sections(self):
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(logbook, "save_rumours", lambda r: None):
+            lb = logbook.LogbookState(cfg(), dict(logbook.RATINGS), Path(tmp) / "log.csv")
+            p = {"rumours": ["Cold as ice", "Sulphite"], "logbook": "X", "pos": (100, 100)}
+            self.assertEqual(lb.handle(p, True), "new")
+            self.assertIsNone(lb.handle(p, False))                   # same spot, auto read
+            self.assertEqual(lb.handle(dict(p, pos=(500, 500)), False), "seen")
+            lb.reset()
+            self.assertEqual(lb.handle(p, True), "new")
+            self.assertEqual(lb.section, 2)
+
+
+ITEM = "Item Class: Belts\nRarity: Unique\nMageblood\nUtility Belt\n--------\nRequirements:\n"
+
+
+class FakePrices:
+    data = {"time": 0, "prices": {"Mageblood": 404.0, "Omen of Light": 10.0, "Divine Orb": 1.0}}
+
+    def value(self, name, stack=1):
+        v = self.data["prices"].get(name)
+        return v * stack if v is not None else None
+
+
+class RitualTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        t = Path(self.tmp.name)
+        self.patches = [mock.patch.object(ritual, "STATS_PATH", t / "s.json"),
+                        mock.patch.object(ritual, "LOG_PATH", t / "l.csv")]
+        for p in self.patches:
+            p.start()
+        self.rt = ritual.RitualState(cfg(), FakePrices())
+
+    def tearDown(self):
+        for p in self.patches:
+            p.stop()
+        self.tmp.cleanup()
+
+    def test_parse_currency_with_stack_and_cost(self):
+        text = ("Item Class: Stackable Currency\r\nRarity: Currency\r\nOmen of Light\r\n"
+                "--------\r\nStack Size: 2/10\r\n--------\r\nCosts 1,250 Tribute")
+        info = ritual.parse_item_text(text)
+        self.assertEqual((info["name"], info["stack"], info["cost"]), ("Omen of Light", 2, 1250))
+
+    def test_not_an_item(self):
+        self.assertIsNone(ritual.parse_item_text("just some text"))
+
+    def test_only_reads_while_armed(self):
+        self.assertIsNone(self.rt.add_text(ITEM))
+        self.rt.new_screen()
+        self.rt.last_clip = None
+        item = self.rt.add_text(ITEM)
+        self.assertEqual(item["tag"], "CHASE")
+        self.assertIsNone(self.rt.add_text(ITEM + " "))              # same favour again
+
+    def test_tags_and_ranking(self):
+        self.rt.new_screen()
+        for name, cls in (("Omen of Light", "Stackable Currency"), ("Rusty Junk", "Belts")):
+            self.rt.add_text(f"Item Class: {cls}\nRarity: Currency\n{name}\n--------\n")
+        tags = {i["name"]: i["tag"] for i in self.rt.items}
+        self.assertEqual(tags, {"Omen of Light": "BUY", "Rusty Junk": "SKIP"})
+        self.assertEqual(self.rt.best()["name"], "Omen of Light")
+
+    def test_stats_persist(self):
+        self.rt.new_screen()
+        self.rt.last_clip = None
+        self.rt.add_text(ITEM)
+        again = ritual.RitualState(cfg(), FakePrices())
+        self.assertEqual(again.stats["seen"]["Mageblood"], 1)
+        self.assertEqual(again.stats["screens"], 1)
+
+    def test_cost_from_ocr_boxes(self):
+        boxes = [{"text": "Tribute", "xc": 100, "yc": 50, "y0": 40, "y1": 60},
+                 {"text": "1,400", "xc": 160, "yc": 51, "y0": 41, "y1": 61}]
+        self.assertEqual(ritual.cost_from_boxes(boxes), 1400)
+
+
+class CoreTests(unittest.TestCase):
+    def test_defaults_have_no_conflicts(self):
+        self.assertEqual(core.hotkey_conflicts(core.DEFAULT_CONFIG["hotkeys"]), {})
+
+    def test_toggle_cannot_share(self):
+        hk = dict(core.DEFAULT_CONFIG["hotkeys"], app_toggle="<f1>")
+        self.assertIn("<f1>", core.hotkey_conflicts(hk))
+
+    def test_shared_key_prefers_view(self):
+        hk = core.DEFAULT_CONFIG["hotkeys"]
+        self.assertEqual(core.resolve_hotkey(hk, "<f2>", "lb"), "lb_reset")
+        self.assertEqual(core.resolve_hotkey(hk, "<f2>", "cx"), "cx_clear")
+
+    def test_old_config_gets_new_keys(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "config.json"
+            path.write_text(json.dumps({"monitor": 2, "hotkeys": {"cx_read": "<f9>"}}))
+            with mock.patch.object(core, "CONFIG_PATH", path):
+                c = core.load_config()
+            self.assertEqual(c["monitor"], 2)
+            self.assertEqual(c["hotkeys"]["cx_read"], "<f9>")
+            self.assertEqual(c["hotkeys"]["rt_screen"], "<f7>")
+
+
+class UpdaterTests(unittest.TestCase):
+    def test_versions(self):
+        self.assertGreater(updater.parse_version("1.10.0"), updater.parse_version("1.9.9"))
+        self.assertFalse(updater.is_newer({"version": "0.0.1"}))
+
+    def test_install_keeps_data(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            app = tmp / "app"
+            (app / "luckys_tools").mkdir(parents=True)
+            (app / "luckys_tools" / "__init__.py").write_text('__version__ = "0.1.0"\n')
+            (app / "data").mkdir()
+            (app / "data" / "config.json").write_text("{}")
+            (app / "requirements.txt").write_text("mss\n")
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, "w") as z:
+                z.writestr("repo-abc/luckys_tools/__init__.py", '__version__ = "9.0.0"\n')
+                z.writestr("repo-abc/luckys_tools/new.py", "")
+                z.writestr("repo-abc/README.md", "new")
+                z.writestr("repo-abc/requirements.txt", "mss\n")
+            fake = mock.MagicMock()
+            fake.__enter__.return_value.read.return_value = buf.getvalue()
+            with mock.patch.object(updater, "APP_DIR", app), \
+                    mock.patch.object(updater.urllib.request, "urlopen", return_value=fake), \
+                    mock.patch.object(updater, "install_requirements") as pip:
+                updater.install({"zip": "https://example.invalid/x", "version": "9.0.0"})
+            self.assertIn("9.0.0", (app / "luckys_tools" / "__init__.py").read_text())
+            self.assertTrue((app / "luckys_tools" / "new.py").exists())
+            self.assertTrue((app / "data" / "config.json").exists())
+            pip.assert_not_called()
+
+    def test_install_rejects_wrong_archive(self):
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as z:
+            z.writestr("other/readme.txt", "x")
+        fake = mock.MagicMock()
+        fake.__enter__.return_value.read.return_value = buf.getvalue()
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(updater, "APP_DIR", Path(tmp)), \
+                mock.patch.object(updater.urllib.request, "urlopen", return_value=fake):
+            with self.assertRaises(ValueError):
+                updater.install({"zip": "https://example.invalid/x", "version": "9.0.0"})
+
+
+if __name__ == "__main__":
+    unittest.main()
