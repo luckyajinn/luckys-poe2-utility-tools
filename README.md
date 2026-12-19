@@ -8,6 +8,9 @@ A small always-on-top overlay for Path of Exile 2 with three read-only tools:
 - **Logbook:** reads the Island Rumours on the Uncharted Waters panel, fixes
   OCR typos against a known list, grades each rumour S to F, and logs every
   new book once per section.
+- **Ritual:** prices the favours you copy with Ctrl+C, flags chase items such
+  as Mageblood and Headhunter, advises when to reroll, and keeps an all-time
+  record of what you have seen.
 
 <p>
   <img src="docs/images/ex.png" alt="Exchange view" width="32%">
