@@ -3,6 +3,8 @@
 ## 1.2.1
 - After an update, the bottom bar shows "what's new" and opens this list.
 - Tests run on Windows on every change (GitHub Actions).
+- Ritual counts your active Ritual time (breaks over 10 minutes are left out)
+  and shows chase items as "1 in N screens, about X h each".
 
 ## 1.2.0
 - Updates are safer: the previous version is kept, and if a new version crashes

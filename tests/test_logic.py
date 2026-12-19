@@ -206,6 +206,16 @@ class RitualTests(unittest.TestCase):
         self.rt.next_map()
         self.assertIn("9500", ritual.LOG_PATH.read_text())
 
+    def test_active_time_ignores_breaks(self):
+        t = 1_000_000.0
+        self.rt.new_screen(t)
+        self.rt.new_screen(t + 60)              # one minute of farming
+        self.rt.new_screen(t + 60 + 3600)       # an hour away does not count
+        self.assertAlmostEqual(self.rt.stats["active_seconds"], 60)
+        self.rt.stats.update(screens=2000, active_seconds=40 * 3600)
+        self.assertEqual(self.rt.chase_eta(2), "1 in 1,000 screens, about 20.0 h each")
+        self.assertEqual(self.rt.chase_eta(0), "none in 2,000 screens over 40.0 h")
+
     def test_cost_from_ocr_boxes(self):
         boxes = [{"text": "Tribute", "xc": 100, "yc": 50, "y0": 40, "y1": 60},
                  {"text": "1,400", "xc": 160, "yc": 51, "y0": 41, "y1": 61}]

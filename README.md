@@ -156,7 +156,9 @@ otherwise favours are ranked by value alone.
 
 The expanded view shows this session (maps, favour screens, best favour) and
 the all-time count of each chase item against the number of favour screens
-you have seen. Every copied favour is logged to `data/ritual_log.csv`, with
+you have seen and your active Ritual time, for example
+`Mageblood: 1 in 1,904 screens, about 31.0 h each`. Breaks of more than 10
+minutes between favour screens are not counted. Every copied favour is logged to `data/ritual_log.csv`, with
 totals in `data/ritual_stats.json`.
 
 | Key | Action |

@@ -1024,7 +1024,8 @@ class App:
                 clear(self.more)
             return
         record = rt.chase_record()
-        sig = ("rt-more", tuple(rt.session.items()), tuple(record), rt.stats["screens"])
+        sig = ("rt-more", tuple(rt.session.items()), tuple(record), rt.stats["screens"],
+               round(rt.hours(), 1))
         if not self.rebuild("more", sig):
             return
         clear(self.more)
@@ -1035,9 +1036,10 @@ class App:
                              ("Your average screen (all time)",
                               div_text(rt.average_best()) if rt.average_best() else "after 5 screens")):
             self.kv_row(self.more, label, value)
-        self.section_title(self.more, "Chase items seen", "All time")
+        self.section_title(self.more, "Chase items seen",
+                           f"All time, {rt.hours():.1f} h" if rt.hours() >= 0.1 else "All time")
         for name, count in record:
-            self.kv_row(self.more, name, f"{count} in {rt.stats['screens']:,} screens",
+            self.kv_row(self.more, name, rt.chase_eta(count),
                         GRADE_COLORS["S"] if count else TEXT)
         tk.Label(self.more, text=f"{rt.stats['items']:,} favours logged to data/ritual_log.csv.",
                  bg=BG, fg=FAINT, font=font(8), anchor="w").pack(fill="x", pady=(self.px(4), 0))

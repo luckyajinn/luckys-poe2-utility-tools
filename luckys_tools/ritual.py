@@ -209,6 +209,8 @@ class RitualState:
         self.stats.setdefault("seen", {})
         self.stats.setdefault("best_sum", 0.0)     # best favour value per finished screen
         self.stats.setdefault("best_n", 0)
+        self.stats.setdefault("active_seconds", 0.0)   # time spent between favour screens
+        self.last_activity = None
         self.armed_until = 0.0
         self.last_clip = None
         self.error = None
@@ -241,8 +243,29 @@ class RitualState:
             return "keep"
         return "reroll" if best["value"] < avg else "keep"
 
+    def track_time(self, now):
+        """Count time between Ritual actions, ignoring breaks over 10 minutes."""
+        if self.last_activity is not None and 0 < now - self.last_activity < 600:
+            self.stats["active_seconds"] += now - self.last_activity
+        self.last_activity = now
+
+    def hours(self):
+        return self.stats.get("active_seconds", 0.0) / 3600
+
+    def chase_eta(self, count):
+        """Plain text: how often you see an item, in screens and Ritual hours."""
+        screens, hours = self.stats["screens"], self.hours()
+        if not count:
+            when = f" over {hours:.1f} h" if hours >= 0.1 else ""
+            return f"none in {screens:,} screens{when}"
+        text = f"1 in {screens / count:,.0f} screens"
+        if hours >= 0.5:
+            text += f", about {hours / count:.1f} h each"
+        return text
+
     def new_screen(self, now=None):
         now = now or time.time()
+        self.track_time(now)
         self.finish_screen()
         self.items = []
         self.screen += 1
@@ -253,6 +276,7 @@ class RitualState:
         self.save_stats()
 
     def next_map(self, now=None):
+        self.track_time(now or time.time())
         self.finish_screen()
         self.save_stats()
         self.map += 1
@@ -301,6 +325,7 @@ class RitualState:
         info["time"] = now
         self.items.append(info)
         self.armed_until = now + 300
+        self.track_time(now)
         self.session["items"] += 1
         self.stats["items"] += 1
         self.stats["seen"][info["name"]] = self.stats["seen"].get(info["name"], 0) + 1
