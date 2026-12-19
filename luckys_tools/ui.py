@@ -1041,7 +1041,11 @@ class App:
                              anchor="w").pack(fill="x", pady=(self.px(3), 0))
 
         books = len(lb.seen_sets)
-        sig = ("lbsub", lb.section, books, lb.auto, lb.error if last else None)
+        counts = {}
+        for r in lb.tally():
+            counts[r["grade"]] = counts.get(r["grade"], 0) + 1
+        sig = ("lbsub", lb.section, books, lb.auto, lb.error if last else None,
+               counts.get("S", 0), counts.get("A", 0))
         if self.rebuild("sub", sig):
             clear(self.sub)
             row = tk.Frame(self.sub, bg=BG)
@@ -1050,6 +1054,11 @@ class App:
                      bg=BG, fg=DIM, font=font(9)).pack(side="left")
             tk.Label(row, text=" Auto on" if lb.auto else " Auto off", bg=BG,
                      fg=GOOD if lb.auto else FAINT, font=font(9)).pack(side="left")
+            for grade in ("A", "S"):           # packed right to left: S then A
+                n = counts.get(grade, 0)
+                tk.Label(row, text=f"{n} {grade}", bg=GRADE_COLORS[grade] if n else BG,
+                         fg="#141210" if n else FAINT, font=font(8, "bold"),
+                         padx=self.px(4)).pack(side="right", padx=(self.px(3), 0))
             if last and lb.error:
                 tk.Label(self.sub, text=lb.error, bg=BG, fg=BAD, font=font(8), anchor="w",
                          justify="left", wraplength=self.wrap).pack(fill="x")
