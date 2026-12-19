@@ -8,7 +8,10 @@ jobs:
   test:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      # actions/checkout cannot fetch SHA-256 repositories yet; a plain clone can.
+      - name: Check out
+        shell: bash
+        run: git clone --depth 1 --branch "${{ github.ref_name }}" "https://github.com/${{ github.repository }}" .
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
