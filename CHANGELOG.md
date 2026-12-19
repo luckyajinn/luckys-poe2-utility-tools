@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.2
+- Settings scrolls when it is taller than the screen (high Windows scaling).
+- First start shows a welcome note with the main keys.
+
 ## 1.2.1
 - After an update, the bottom bar shows "what's new" and opens this list.
 - Tests run on Windows on every change (GitHub Actions).

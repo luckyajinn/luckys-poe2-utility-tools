@@ -159,6 +159,8 @@ class App:
         self.updated_version = None   # installed in the background, needs a restart
         seen = cfg.get("seen_version") or ""
         self.whats_new = bool(seen) and seen != __version__ and not demo
+        if not seen and not demo:          # first start: show the main keys
+            self.root.after(500, self.welcome)
         if seen != __version__ and not demo:
             cfg["seen_version"] = __version__
             self.save()
@@ -680,6 +682,14 @@ class App:
     def say_banner(self, text, color=TEXT, seconds=20):
         self.banner_lbl.config(text=text, fg=color)
         self.banner_until = time.time() + seconds
+
+    def welcome(self):
+        hk = self.cfg["hotkeys"]
+        k = lambda a: hotkey_label(hk[a])
+        self.say_banner(f"Welcome. {k('app_toggle')} shows or hides this window. "
+                        f"{k('cx_read')} reads a Currency Exchange pair, {k('lb_read')} a "
+                        f"logbook, {k('rt_screen')} starts a Ritual screen, {k('pc_check')} "
+                        f"price checks your next Ctrl+C. The gear opens Settings.", GOLD, 90)
 
     def start_price_check(self, now):
         self.pc_until = now + 30
@@ -1256,8 +1266,13 @@ class Settings:
         self.msg = None
         self.listener = None
         self.closing = False
-        body = tk.Frame(w, bg=BG, padx=px(14), pady=px(10))
-        body.pack(fill="both", expand=True)
+        # A canvas lets the page scroll when it is taller than the screen.
+        self.canvas = tk.Canvas(w, bg=BG, highlightthickness=0, bd=0)
+        self.scroll = tk.Scrollbar(w, orient="vertical", command=self.canvas.yview)
+        self.canvas.configure(yscrollcommand=self.scroll.set)
+        self.canvas.pack(side="left", fill="both", expand=True)
+        body = tk.Frame(self.canvas, bg=BG, padx=px(14), pady=px(10))
+        self.canvas.create_window((0, 0), window=body, anchor="nw")
         self.body = body
 
         self.group("General")
@@ -1337,7 +1352,24 @@ class Settings:
                             "Not affiliated with Grinding Gear Games.",
                  bg=BG, fg=FAINT, font=font(8), justify="left", anchor="w",
                  wraplength=px(380)).pack(fill="x", pady=(px(4), 0))
-        w.geometry(f"+{app.root.winfo_x() + app.root.winfo_width() + px(12)}+{app.root.winfo_y()}")
+        self.fit()
+        w.bind("<MouseWheel>", lambda e: self.canvas.yview_scroll(int(-e.delta / 120), "units"))
+        w.bind("<Button-4>", lambda e: self.canvas.yview_scroll(-1, "units"))
+        w.bind("<Button-5>", lambda e: self.canvas.yview_scroll(1, "units"))
+
+    def fit(self):
+        """Size the window to its content, scrolling only if the screen is too short."""
+        app, w = self.app, self.win
+        w.update_idletasks()
+        width, height = self.body.winfo_reqwidth(), self.body.winfo_reqheight()
+        room = int(w.winfo_screenheight() * 0.88)
+        self.canvas.configure(width=width, height=min(height, room),
+                              scrollregion=(0, 0, width, height))
+        if height > room:
+            self.scroll.pack(side="right", fill="y")
+        x = app.root.winfo_x() + app.root.winfo_width() + app.px(12)
+        y = max(0, min(app.root.winfo_y(), w.winfo_screenheight() - min(height, room) - 60))
+        w.geometry(f"+{x}+{y}")
 
     def group(self, title):
         tk.Label(self.body, text=title.upper(), bg=BG, fg=GOLD, font=font(8, "bold"),
