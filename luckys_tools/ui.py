@@ -781,7 +781,7 @@ class App:
         clear(self.more)
         plans = self.cx.plans(loops[0], now) if loops and loops[0]["margin"] > 0 else []
         if plans:
-            start = short(loops[0]["cycle"][0])
+            start = short(plans[0]["steps"][0]["have"])
             self.section_title(self.more, "Run sizes", "Profit")
             for r in plans:
                 row = tk.Frame(self.more, bg=BG)
@@ -848,7 +848,7 @@ class App:
                      font=font(10, "bold"), anchor="w", justify="left",
                      wraplength=wrap).pack(fill="x")
             if plan:
-                start = short(best["cycle"][0])
+                start = short(plan["steps"][0]["have"])
                 tk.Label(col, text=f"Run: {run_text(plan)} (+{plan['profit']:,} {start})",
                          bg=PANEL, fg=TEXT, font=font(9), anchor="w", justify="left",
                          wraplength=wrap).pack(fill="x")
@@ -1106,6 +1106,8 @@ class Settings:
         self.number("Rates expire after (seconds)", "max_age_seconds", int, 10, 3600)
         self.number("Highlight loops at or above (%)", "alert_margin_pct", float, -100, 1000)
         self.toggle("Sound when a loop clears it", "alert_sound")
+        self.text_field("Start runs with (blank = route start)", "plan_start",
+                        after=lambda: app.sig.clear())
 
         self.group("Logbook")
         self.number("Auto read interval (seconds)", "auto_interval_seconds", float, 0.5, 60)

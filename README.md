@@ -74,6 +74,9 @@ Expand the window to see two options, each step by step:
 - **Even ending:** the smallest run that keeps 90% or more and leaves nothing
   over.
 
+Runs start with the first currency of the route. To start with what you hold,
+set **Start runs with** in Settings, for example `Divine`.
+
 Each direction is its own market: Divine to Exalted and Exalted to Divine
 must be read separately. Rates show the side that equals 1, for example
 `1 Divine = 244 Exalted` or `40 Exalted = 1 Reaver Catalyst`.

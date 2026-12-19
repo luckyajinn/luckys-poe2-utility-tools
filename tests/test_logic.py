@@ -63,6 +63,13 @@ class ExchangeTests(unittest.TestCase):
         even = [r for r in plans if "even" in r["label"]]
         self.assertTrue(even and not even[0]["leftovers"])
 
+    def test_plan_starts_with_chosen_currency(self):
+        self.state.cfg["plan_start"] = "reaver"
+        best = self.state.loops(self.now)[0]
+        for run in self.state.plans(best, self.now):
+            self.assertEqual(run["steps"][0]["have"], "Reaver Catalyst")
+            self.assertEqual(run["steps"][-1]["want"], "Reaver Catalyst")
+
     def test_losing_loop_has_no_plan(self):
         edges = {("A", "B"): pair("A", "B", 1, 2), ("B", "A"): pair("B", "A", 3, 1)}
         self.assertEqual(exchange.plan_runs(["A", "B"], edges), [])

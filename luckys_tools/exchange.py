@@ -355,10 +355,19 @@ class ExchangeState:
             lp["expires_in"] = min(self.time_left(e, now) for e in legs)
         return out
 
+    def plan_start(self, cycle):
+        """Rotate a loop so runs start with the currency named in settings."""
+        want = norm(self.cfg.get("plan_start") or "")
+        if want:
+            for i, name in enumerate(cycle):
+                if want in norm(name):
+                    return cycle[i:] + cycle[:i]
+        return list(cycle)
+
     def plans(self, loop, now):
         """Run sizes for a loop, cached until one of its rates changes."""
         fresh = self.fresh(now)
-        cyc = loop["cycle"]
+        cyc = self.plan_start(loop["cycle"])
         legs = tuple((a, cyc[(i + 1) % len(cyc)]) for i, a in enumerate(cyc))
         key = tuple((leg, fresh[leg]["want_qty"], fresh[leg]["have_qty"]) for leg in legs) \
             + (int(self.cfg.get("plan_max_start", 1000)),)
