@@ -231,6 +231,15 @@ def cursor_pos():
     return None
 
 
+def clipboard_seq():
+    """Windows clipboard change counter, or None elsewhere. Every Ctrl+C bumps it."""
+    try:
+        import ctypes
+        return int(ctypes.windll.user32.GetClipboardSequenceNumber())
+    except Exception:
+        return None
+
+
 def load_image(path):
     import numpy as np
     from PIL import Image

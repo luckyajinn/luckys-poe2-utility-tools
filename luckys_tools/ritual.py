@@ -54,9 +54,13 @@ def fetch_prices(league=None):
     """Return {"league", "time", "prices": {name: divine}} from poe.ninja."""
     league = league or current_league()
     q = urllib.parse.quote(league)
-    prices = {}
+    prices, failed = {}, []
     for t in EXCHANGE_TYPES:
-        d = _get(f"{NINJA}/exchange/current/overview?league={q}&type={t}")
+        try:
+            d = _get(f"{NINJA}/exchange/current/overview?league={q}&type={t}")
+        except Exception:
+            failed.append(t)
+            continue
         names = {i["id"]: i["name"] for i in d.get("items", [])}
         for line in d.get("lines", []):
             name = names.get(line.get("id"))
@@ -64,7 +68,11 @@ def fetch_prices(league=None):
                 prices.setdefault(name, float(line["primaryValue"]))
         time.sleep(0.5)
     for t in UNIQUE_TYPES:
-        d = _get(f"{NINJA}/stash/current/item/overview?league={q}&type={t}")
+        try:
+            d = _get(f"{NINJA}/stash/current/item/overview?league={q}&type={t}")
+        except Exception:
+            failed.append(t)
+            continue
         for line in d.get("lines", []):
             name, val = line.get("name"), line.get("primaryValue")
             if not name or val is None or line.get("corrupted"):
@@ -72,7 +80,9 @@ def fetch_prices(league=None):
             # several variants can share a name: keep the cheapest normal one
             prices[name] = min(prices.get(name, float(val)), float(val))
         time.sleep(0.5)
-    return {"league": league, "time": time.time(), "prices": prices}
+    if not prices:
+        raise RuntimeError("poe.ninja returned no prices")
+    return {"league": league, "time": time.time(), "prices": prices, "failed": failed}
 
 
 class Prices:
@@ -201,7 +211,11 @@ class RitualState:
     # -------------------------------------------------- keys
 
     def finish_screen(self):
-        """Add the screen just left to the running average of best favours."""
+        """Log the screen just left and add it to the running average."""
+        for i in self.items:
+            if not i.get("logged"):
+                self.log(i)
+                i["logged"] = True
         values = [i["value"] for i in self.items if i["value"] is not None]
         if values:
             self.stats["best_sum"] += min(max(values), float(self.cfg.get("chase_min_div", 100)))
@@ -258,16 +272,21 @@ class RitualState:
             return "BUY"
         return "SKIP"
 
-    def add_text(self, text, now=None):
-        """A clipboard change. Returns the new item, or None if ignored."""
+    def add_text(self, text, now=None, fresh_copy=False):
+        """A clipboard change. Returns the new item, or None if ignored.
+
+        fresh_copy: the caller knows this is a new Ctrl+C (Windows clipboard
+        sequence number), so the same text copied again still counts.
+        """
         now = now or time.time()
-        if text == self.last_clip:
+        if text == self.last_clip and not fresh_copy:
             return None
         self.last_clip = text
         if not self.armed(now):
             return None
         info = parse_item_text(text)
-        if not info:
+        # Favours are uniques and omens/currency; other copies are not favours.
+        if not info or info["rarity"] not in ("Unique", "Currency"):
             return None
         key = (info["name"], info["base"], info["stack"])
         if any((i["name"], i["base"], i["stack"]) == key for i in self.items):
@@ -283,7 +302,6 @@ class RitualState:
         if info["value"]:
             self.session["best"] = max(self.session["best"], info["value"])
         self.save_stats()
-        self.log(info)
         return info
 
     def reprice(self):
@@ -298,10 +316,14 @@ class RitualState:
 
     def ranked(self):
         order = {"CHASE": 0, "BUY": 1, "SKIP": 2}
+        # Divine per 100 Tribute only when every favour has a cost, so the
+        # sort never mixes that with plain Divine values.
+        all_costs = all(i.get("cost") for i in self.items)
 
-        def per100(i):
-            return (i["value"] or 0) / i["cost"] * 100 if i.get("cost") else (i["value"] or 0)
-        return sorted(self.items, key=lambda i: (order[i["tag"]], -per100(i)))
+        def score(i):
+            v = i["value"] or 0
+            return v / i["cost"] * 100 if all_costs else v
+        return sorted(self.items, key=lambda i: (order[i["tag"]], -score(i)))
 
     def best(self):
         r = self.ranked()

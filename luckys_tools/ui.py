@@ -15,7 +15,7 @@ import tkinter as tk
 
 from . import __version__
 from .core import (DATA_DIR, HOTKEY_LABELS, RUMOURS_PATH, capture, hotkey_conflicts,
-                   hotkey_label, is_windows, resolve_hotkey, cursor_pos, ocr_boxes, ocr_ready, save_config)
+                   hotkey_label, is_windows, resolve_hotkey, cursor_pos, clipboard_seq, ocr_boxes, ocr_ready, save_config)
 from .exchange import (ExchangeState, clock, fmt_num, parse_exchange, rate_text,
                        region_from_boxes, route_text, run_text, short)
 from .logbook import LogbookState, parse_panel
@@ -98,10 +98,12 @@ class App:
         self.prices = Prices(cfg)
         self.rt = RitualState(cfg, self.prices)
         self.last_clip_poll = 0.0
+        self.clip_seq = None
         self.last_price_try = 0.0
         self.events = queue.Queue()
         self.busy = None              # "cx" or "lb" while a read runs
         self.busy_action = None
+        self.closed = False
         self.jobs = deque()           # reads waiting their turn: (action, image or None)
         self.last_auto = 0.0
         self.view = "cx"
@@ -314,7 +316,10 @@ class App:
 
     def save(self):
         if not self.demo:
-            save_config(self.cfg)
+            try:
+                save_config(self.cfg)
+            except OSError as exc:       # file locked or read-only: keep going
+                self.set_error(f"Could not save settings: {exc}")
 
     def confirm_update(self):
         from . import updater
@@ -326,7 +331,10 @@ class App:
     def quit(self):
         if not self.demo:
             self.confirm_update()
+            self.rt.finish_screen()
+            self.rt.save_stats()
         self.save()
+        self.closed = True
         self.root.destroy()
 
     # ------------------------------------------------------------ hotkeys
@@ -408,7 +416,10 @@ class App:
     def restart_app(self):
         from . import updater
         self.save()
+        self.rt.finish_screen()
+        self.rt.save_stats()
         updater.restart()
+        self.closed = True
         self.root.destroy()
 
     def start_read(self, action, img=None):
@@ -470,9 +481,26 @@ class App:
     # ------------------------------------------------------------ main loop
 
     def tick(self):
+        """Runs every 200 ms. An error is logged and shown; the loop never stops."""
+        if self.closed:
+            return
+        try:
+            self.tick_once()
+        except Exception:
+            import sys as _sys
+            self.report_error(*_sys.exc_info())
+        if not self.closed:
+            try:
+                self.root.after(200, self.tick)
+            except tk.TclError:
+                pass
+
+    def tick_once(self):
         now = time.time()
         while not self.events.empty():
             self.handle(self.events.get(), now)
+            if self.closed:
+                return
 
         if self.lb.auto_expired(now):
             self.lb.set_auto(False)
@@ -489,7 +517,6 @@ class App:
             if self.cfg["alert_sound"]:
                 self.beep()
         self.draw(now, loops)
-        self.root.after(200, self.tick)
 
     def handle(self, ev, now):
         if isinstance(ev, str):                       # a hotkey
@@ -503,7 +530,9 @@ class App:
             self.show(ev[:2])
             if ev == "rt_screen":
                 self.rt.new_screen(now)
-                try:                   # an item copied before the key does not count
+                # an item copied before the key does not count
+                self.clip_seq = clipboard_seq()
+                try:
                     self.rt.last_clip = self.root.clipboard_get()
                 except tk.TclError:
                     pass
@@ -522,6 +551,9 @@ class App:
                 self.start_read(ev)
             return
         kind = ev[0]
+        if kind == "call":                            # work handed over by a thread
+            ev[1]()
+            return
         if kind == "shot":                            # logbook read with its screenshot
             if not self.rebinding:
                 if self.cfg.get("show_on_read", True):
@@ -593,11 +625,16 @@ class App:
         if not self.rt.armed(now) or now - self.last_clip_poll < 0.3:
             return
         self.last_clip_poll = now
+        seq = clipboard_seq()
+        if seq is not None:
+            if seq == self.clip_seq:
+                return                 # nothing copied since the last look
+            self.clip_seq = seq
         try:
             text = self.root.clipboard_get()
         except tk.TclError:
             return
-        item = self.rt.add_text(text, now)
+        item = self.rt.add_text(text, now, fresh_copy=seq is not None)
         if not item:
             return
         if self.cfg.get("show_on_read", True):
@@ -1112,6 +1149,8 @@ class Settings:
         w.protocol("WM_DELETE_WINDOW", self.close)
         px = app.px
         self.msg = None
+        self.listener = None
+        self.closing = False
         body = tk.Frame(w, bg=BG, padx=px(14), pady=px(10))
         body.pack(fill="both", expand=True)
         self.body = body
@@ -1299,9 +1338,9 @@ class Settings:
         def run():
             try:
                 result = work()
-                self.app.root.after(0, lambda: done(result, None))
+                self.app.events.put(("call", lambda: done(result, None)))
             except Exception as exc:
-                self.app.root.after(0, lambda exc=exc: done(None, exc))
+                self.app.events.put(("call", lambda exc=exc: done(None, exc)))
         threading.Thread(target=run, daemon=True).start()
 
     def check_now(self):
@@ -1341,10 +1380,7 @@ class Settings:
         self.background(lambda: updater.install(release), done)
 
     def restart(self):
-        from . import updater
-        self.app.save()
-        updater.restart()
-        self.app.root.destroy()
+        self.app.restart_app()
 
     def reset_position(self):
         self.app.root.geometry("+40+40")
@@ -1399,32 +1435,46 @@ class Settings:
 
         def listen():
             with keyboard.Listener(on_press=on_press, on_release=on_release) as lst:
+                self.listener = lst
                 lst.join()
-            app.root.after(0, finish)
+            self.listener = None
+            app.events.put(("call", finish))
 
         def finish():
-            new = result.get("key")
-            hk = app.cfg["hotkeys"]
-            if new:
-                trial = dict(hk)
-                trial[action] = new
-                clash = hotkey_conflicts(trial).get(new.lower())
-                if clash:
-                    other = [HOTKEY_LABELS[a] for a in clash if a != action]
-                    self.say(f"{hotkey_label(new)} is already used by {', '.join(other)}.")
-                else:
-                    hk[action] = new
-                    app.save()
-                    app.sig.clear()
-                    self.say(f"{HOTKEY_LABELS[action]} is now {hotkey_label(new)}.", GOOD)
-            btn.config(text=hotkey_label(hk[action]), fg=TEXT)
-            app.rebinding = False
-            if not app.demo:
-                app.start_hotkeys()
+            try:
+                new = result.get("key")
+                hk = app.cfg["hotkeys"]
+                if new and not self.closing:
+                    trial = dict(hk)
+                    trial[action] = new
+                    clash = hotkey_conflicts(trial).get(new.lower())
+                    if clash:
+                        other = [HOTKEY_LABELS[a] for a in clash if a != action]
+                        self.say(f"{hotkey_label(new)} is already used by {', '.join(other)}.")
+                    else:
+                        hk[action] = new
+                        app.save()
+                        app.sig.clear()
+                        self.say(f"{HOTKEY_LABELS[action]} is now {hotkey_label(new)}.", GOOD)
+                if self.win.winfo_exists():
+                    btn.config(text=hotkey_label(hk[action]), fg=TEXT)
+            except tk.TclError:
+                pass
+            finally:
+                app.rebinding = False
+                if not app.demo:
+                    app.start_hotkeys()
 
         threading.Thread(target=listen, daemon=True).start()
 
     def close(self):
+        # A rebind still waiting for a key is cancelled, not given the next key.
+        self.closing = True
+        if self.listener:
+            try:
+                self.listener.stop()
+            except Exception:
+                pass
         self.win.focus_set()      # commit a field that is still being edited
         self.win.after(50, self.win.destroy)
 

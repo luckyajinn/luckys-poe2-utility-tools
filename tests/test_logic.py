@@ -175,7 +175,7 @@ class RitualTests(unittest.TestCase):
 
     def test_reroll_advice_uses_your_average(self):
         omen = "Item Class: Stackable Currency\nRarity: Currency\nOmen of Light\n--------\n"
-        junk = "Item Class: Belts\nRarity: Rare\nRusty Junk\n--------\n"
+        junk = "Item Class: Belts\nRarity: Unique\nRusty Junk\n--------\n"
         for _ in range(6):                     # six screens with a 10 div favour
             self.rt.new_screen()
             self.rt.last_clip = None
@@ -185,6 +185,26 @@ class RitualTests(unittest.TestCase):
         self.rt.prices.data["prices"]["Rusty Junk"] = 0.5
         self.rt.add_text(junk)
         self.assertEqual(self.rt.reroll_advice(), "reroll")
+
+    def test_ignores_copies_that_are_not_favours(self):
+        self.rt.new_screen()
+        rare = "Item Class: Bows\nRarity: Rare\nLoath Thunder\nWarmonger Bow\n--------\n"
+        self.assertIsNone(self.rt.add_text(rare))
+
+    def test_same_text_counts_again_when_copied_again(self):
+        self.rt.new_screen()
+        self.rt.last_clip = None
+        self.assertIsNotNone(self.rt.add_text(ITEM))
+        self.rt.new_screen()                   # deferred favour comes back later
+        self.assertIsNotNone(self.rt.add_text(ITEM, fresh_copy=True))
+
+    def test_log_written_with_final_cost(self):
+        self.rt.new_screen()
+        self.rt.last_clip = None
+        item = self.rt.add_text(ITEM)
+        self.rt.set_cost(item, 9500)
+        self.rt.next_map()
+        self.assertIn("9500", ritual.LOG_PATH.read_text())
 
     def test_cost_from_ocr_boxes(self):
         boxes = [{"text": "Tribute", "xc": 100, "yc": 50, "y0": 40, "y1": 60},
