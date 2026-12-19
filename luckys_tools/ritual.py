@@ -230,7 +230,8 @@ class RitualState:
         self.items = []               # favours copied on this screen
         self.map = 1
         self.screen = 0               # screens this session
-        self.session = {"screens": 0, "items": 0, "maps": 1, "best": 0.0}
+        self.session = {"screens": 0, "items": 0, "maps": 1, "best": 0.0,
+                        "seconds": 0.0, "buy_value": 0.0}
         stats = load_json(STATS_PATH, {})
         self.stats = stats if isinstance(stats, dict) else {}
         self.stats.setdefault("screens", 0)
@@ -254,6 +255,9 @@ class RitualState:
                 self.log(i)
                 i["logged"] = True
         values = [i["value"] for i in self.items if i["value"] is not None]
+        buys = [i["value"] for i in self.items if i["tag"] == "BUY" and i["value"]]
+        if buys:                              # best BUY per screen: what you could take
+            self.session["buy_value"] = self.session.get("buy_value", 0.0) + max(buys)
         if values:
             self.stats["best_sum"] += min(max(values), float(self.cfg.get("chase_min_div", 100)))
             self.stats["best_n"] += 1
@@ -277,14 +281,22 @@ class RitualState:
         """Count time between Ritual actions, ignoring breaks over 10 minutes."""
         if self.last_activity is not None and 0 < now - self.last_activity < 600:
             self.stats["active_seconds"] += now - self.last_activity
+            self.session["seconds"] = self.session.get("seconds", 0.0) + now - self.last_activity
         self.last_activity = now
+
+    def session_rates(self):
+        """(screens per hour, best BUY value offered per hour) this session, or None."""
+        hours = self.session.get("seconds", 0.0) / 3600
+        if hours < 0.05:
+            return None
+        return self.session["screens"] / hours, self.session.get("buy_value", 0.0) / hours
 
     def hours(self):
         return self.stats.get("active_seconds", 0.0) / 3600
 
     def chase_eta(self, count):
         """Plain text: how often you see an item, in screens and Ritual hours."""
-        screens, hours = self.stats["screens"], self.hours()
+        screens, hours = self.stats.get("screens", 0), self.hours()
         if not count:
             when = f" over {hours:.1f} h" if hours >= 0.1 else ""
             return f"none in {screens:,} screens{when}"
@@ -308,7 +320,7 @@ class RitualState:
         lo, hi = poisson_range(count)
         parts = [f"likely 1 in {n / hi:,.0f} to 1 in {n / lo:,.0f}",
                  f"{(1 - (1 - count / n) ** 100) * 100:.0f}% chance in the next 100 screens"]
-        last = self.stats["last_screen"].get(name)
+        last = self.stats.get("last_screen", {}).get(name)
         if last is not None:
             parts.append(f"{n - last:,} screens since the last one")
         return "; ".join(parts)
@@ -380,7 +392,7 @@ class RitualState:
         self.stats["items"] += 1
         self.stats["seen"][info["name"]] = self.stats["seen"].get(info["name"], 0) + 1
         if info["name"] in CHASE_NAMES or info["tag"] == "CHASE":
-            self.stats["last_screen"][info["name"]] = self.stats["screens"]
+            self.stats.setdefault("last_screen", {})[info["name"]] = self.stats["screens"]
         if info["value"]:
             self.session["best"] = max(self.session["best"], info["value"])
         self.save_stats()

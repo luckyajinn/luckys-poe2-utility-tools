@@ -242,6 +242,18 @@ class RitualTests(unittest.TestCase):
         self.assertIn("500 screens since the last one", text)
         self.assertIn("% chance in the next 100 screens", text)
 
+    def test_session_rates(self):
+        omen = "Item Class: Stackable Currency\nRarity: Currency\nOmen of Light\n--------\n"
+        t = 1_000_000.0
+        for i in range(4):                     # a screen every 3 minutes
+            self.rt.new_screen(t + i * 180)
+            self.rt.last_clip = None
+            self.rt.add_text(omen, t + i * 180 + 10)
+        self.rt.new_screen(t + 4 * 180)
+        screens_h, buy_h = self.rt.session_rates()
+        self.assertAlmostEqual(screens_h, 25.0)     # 5 screens in 12 minutes
+        self.assertAlmostEqual(buy_h, 200.0)        # 4 x 10 div in 0.2 h
+
     def test_cost_from_ocr_boxes(self):
         boxes = [{"text": "Tribute", "xc": 100, "yc": 50, "y0": 40, "y1": 60},
                  {"text": "1,400", "xc": 160, "yc": 51, "y0": 41, "y1": 61}]

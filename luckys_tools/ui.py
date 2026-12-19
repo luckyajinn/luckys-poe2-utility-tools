@@ -1037,6 +1037,11 @@ class App:
         for label, value in (("Favour screens (with rerolls)", f"{rt.session['screens']:,}"),
                              ("Favours copied", f"{rt.session['items']:,}"),
                              ("Best favour seen", div_text(rt.session["best"] or None)),
+                             ("Active time", f"{rt.session.get('seconds', 0) / 3600:.1f} h"),
+                             ("Screens per hour",
+                              f"{rt.session_rates()[0]:.0f}" if rt.session_rates() else "-"),
+                             ("Best BUY offered per hour",
+                              div_text(rt.session_rates()[1]) if rt.session_rates() else "-"),
                              ("Your average screen (all time)",
                               div_text(rt.average_best()) if rt.average_best() else "after 5 screens")):
             self.kv_row(self.more, label, value)

@@ -6,6 +6,8 @@
 - Ritual counts your active Ritual time (breaks over 10 minutes are left out)
   and shows chase items as "1 in N screens, about X h each", with the likely
   range, the chance of one in the next 100 screens, and your dry streak.
+- Ritual session summary: active time, screens per hour, and the best BUY
+  favour offered per hour.
 - Exchange keeps every rate you read in data/exchange_log.csv and shows each
   pair's 7 day range in the expanded view.
 

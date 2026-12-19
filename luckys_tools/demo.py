@@ -72,8 +72,10 @@ def fill_ritual(app, now, chase=False):
         "Mageblood": 404.0, "Divine Orb": 1.0, "Headhunter": 400.0}}
     rt = app.rt
     rt.stats = {"screens": 1903, "items": 6120, "seen": {"Mageblood": 1, "Astramentis": 9},
-                "best_sum": 1903 * 2.4, "best_n": 1903, "active_seconds": 31 * 3600}
-    rt.map, rt.session = 12, {"screens": 130, "items": 410, "maps": 12, "best": 38.5}
+                "best_sum": 1903 * 2.4, "best_n": 1903, "active_seconds": 31 * 3600,
+                "last_screen": {"Mageblood": 1500}}
+    rt.map, rt.session = 12, {"screens": 130, "items": 410, "maps": 12, "best": 38.5,
+                              "seconds": 2.6 * 3600, "buy_value": 160.0}
     rt.new_screen(now)
     texts = [item_text("Stackable Currency", "Currency", "Omen of Dextral Exaltation", stack=1),
              item_text("Amulets", "Unique", "Astramentis", "Onyx Amulet"),
