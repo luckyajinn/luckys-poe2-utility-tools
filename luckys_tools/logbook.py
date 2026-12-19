@@ -177,7 +177,12 @@ def append_log(row, path=None):
         with path.open(encoding="utf-8") as f:
             header = f.readline().strip().split(",")
         if header != LOG_HEADER:
-            path.replace(path.with_name("rumours_log_old.csv"))
+            old = path.with_name("rumours_log_old.csv")
+            n = 1
+            while old.exists():              # never overwrite an earlier old log
+                old = path.with_name(f"rumours_log_old{n}.csv")
+                n += 1
+            path.replace(old)
     new = not path.exists()
     with path.open("a", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
@@ -255,11 +260,17 @@ class LogbookState:
         self.seen_sets.add(rumour_set)
         for n in names:
             self.seen_names.setdefault(n, None)
+        try:
+            self.write_log(panel, names)
+        except OSError as exc:              # e.g. the CSV is open in Excel
+            self.error = f"Could not write the log ({exc.strerror}). Close the CSV if it is open."
+        return status
+
+    def write_log(self, panel, names):
         append_log([datetime.now().strftime("%Y-%m-%d %H:%M:%S"), self.section,
                     panel["logbook"] or "", " | ".join(names),
                     " | ".join(self.rumours.get(n) or "?" for n in names)],
                    self.log_path)
-        return status
 
     def best_grade(self):
         if not self.last:

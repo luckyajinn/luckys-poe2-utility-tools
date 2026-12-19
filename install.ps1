@@ -9,7 +9,7 @@ $MenuDir = Join-Path ([Environment]::GetFolderPath('Programs')) $AppName
 
 function Stop-RunningCopy {
     Get-CimInstance Win32_Process -Filter "Name='pythonw.exe' OR Name='python.exe'" |
-        Where-Object { $_.CommandLine -like '*luckys_tools*' } |
+        Where-Object { $_.CommandLine -like '*luckys_tools*' -or $_.CommandLine -like '*LuckysPOE2UtilityTools*' } |
         ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
 }
 
@@ -24,7 +24,12 @@ if (-not (Get-Command py -ErrorAction SilentlyContinue)) {
     Write-Host 'and tick "Add python.exe to PATH", then run install.bat again.'
     exit 1
 }
-$PythonExe = (& py -3 -c "import sys; print(sys.executable)").Trim()
+$PythonExe = & py -3 -c "import sys; print(sys.executable)"
+if ($LASTEXITCODE -ne 0 -or -not $PythonExe) {
+    Write-Host 'Python 3 is installed but could not be started. Reinstall Python 3.12 or newer.' -ForegroundColor Yellow
+    exit 1
+}
+$PythonExe = "$PythonExe".Trim()
 $PythonW = Join-Path (Split-Path $PythonExe) 'pythonw.exe'
 if (-not (Test-Path $PythonW)) { $PythonW = $PythonExe }
 Write-Host "Using Python: $PythonExe"
@@ -33,7 +38,11 @@ Write-Host "Using Python: $PythonExe"
 Stop-RunningCopy
 if ((Resolve-Path $Src).Path.TrimEnd('\') -ne $Dest.TrimEnd('\')) {
     New-Item -ItemType Directory -Force -Path $Dest | Out-Null
-    robocopy $Src $Dest /E /XD .git __pycache__ /NFL /NDL /NJH /NJS /NP | Out-Null
+    # Keep settings and logs already installed; bring the download's data
+    # folder along only on a first install.
+    $Skip = @('.git', '__pycache__', 'luckys_tools.prev', 'luckys_tools.bad')
+    if (Test-Path (Join-Path $Dest 'data')) { $Skip += 'data' }
+    robocopy $Src $Dest /E /XD $Skip /NFL /NDL /NJH /NJS /NP | Out-Null
     if ($LASTEXITCODE -ge 8) { throw "Copying files failed (robocopy code $LASTEXITCODE)." }
 }
 

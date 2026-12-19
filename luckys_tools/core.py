@@ -110,10 +110,20 @@ def load_config():
     cfg = json.loads(json.dumps(DEFAULT_CONFIG))     # deep copy
     first_run = not CONFIG_PATH.exists()
     saved = migrate_old_config() if first_run else load_json(CONFIG_PATH, {})
-    hotkeys = saved.pop("hotkeys", {}) if isinstance(saved, dict) else {}
-    if isinstance(saved, dict):
-        cfg.update({k: v for k, v in saved.items() if k in cfg})
-    cfg["hotkeys"].update({k: v for k, v in hotkeys.items() if k in cfg["hotkeys"]})
+    if not isinstance(saved, dict):
+        saved = {}
+    hotkeys = saved.pop("hotkeys", None)
+    if not isinstance(hotkeys, dict):
+        hotkeys = {}
+    for k, v in saved.items():
+        # keep a saved value only if it has the same kind as the default
+        # (a hand edit like "monitor": null must not crash the app)
+        if k in cfg and (cfg[k] is None or v is None and k == "region"
+                         or isinstance(v, type(cfg[k]))
+                         or isinstance(cfg[k], float) and isinstance(v, int)):
+            cfg[k] = v
+    cfg["hotkeys"].update({k: v for k, v in hotkeys.items()
+                           if k in cfg["hotkeys"] and isinstance(v, str) and v})
     save_json(CONFIG_PATH, cfg)
     return cfg
 

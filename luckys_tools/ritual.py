@@ -94,6 +94,7 @@ class Prices:
         self.data = cached if isinstance(cached, dict) and "prices" in cached else None
         self.error = None
         self.busy = False
+        self.again = False
 
     def age(self, now=None):
         if not self.data:
@@ -106,8 +107,10 @@ class Prices:
 
     def refresh_async(self):
         if self.busy:
+            self.again = True        # e.g. the league changed mid-fetch
             return
         self.busy = True
+        self.again = False
 
         def run():
             try:
@@ -119,6 +122,8 @@ class Prices:
                 self.error = f"Prices unavailable: {exc}"
             finally:
                 self.busy = False
+                if self.again:
+                    self.refresh_async()
         threading.Thread(target=run, daemon=True).start()
 
     def value(self, name, stack=1):

@@ -236,6 +236,37 @@ class CoreTests(unittest.TestCase):
             self.assertEqual(c["hotkeys"]["rt_screen"], "<f7>")
 
 
+class ConfigTests(unittest.TestCase):
+    def test_bad_values_fall_back_to_defaults(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "config.json"
+            path.write_text(json.dumps({"hotkeys": None, "window_x": None, "monitor": "x",
+                                        "opacity": 1, "region": {"left": 5}}))
+            with mock.patch.object(core, "CONFIG_PATH", path):
+                c = core.load_config()
+            self.assertEqual(c["window_x"], 40)
+            self.assertEqual(c["monitor"], 1)
+            self.assertEqual(c["opacity"], 1)
+            self.assertEqual(c["region"], {"left": 5})
+            self.assertEqual(c["hotkeys"]["cx_read"], "<f1>")
+
+
+class ExchangeAlertTests(unittest.TestCase):
+    def test_alert_again_after_expiry(self):
+        s = exchange.ExchangeState(cfg())
+        t = time.time()
+        legs = (pair("Divine Orb", "Exalted Orb", 1, 244), pair("Exalted Orb", "Reaver Catalyst", 40, 1),
+                pair("Reaver Catalyst", "Divine Orb", 4.5, 1))
+        for p in legs:
+            s.add(dict(p), t)
+        self.assertEqual(len(s.new_alerts(s.loops(t))), 1)
+        later = t + 1000                      # everything expired
+        s.new_alerts(s.loops(later))
+        for p in legs:
+            s.add(dict(p), later)
+        self.assertEqual(len(s.new_alerts(s.loops(later))), 1)
+
+
 class UpdaterTests(unittest.TestCase):
     def test_versions(self):
         self.assertGreater(updater.parse_version("1.10.0"), updater.parse_version("1.9.9"))

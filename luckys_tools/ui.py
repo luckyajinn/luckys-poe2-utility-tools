@@ -1357,6 +1357,9 @@ class Settings:
                 self.app.events.put(("update", release))
                 self.app.update = release
                 self.update_lbl.config(text=self.update_text())
+            elif release and release["version"] == updater.skipped_version():
+                self.update_lbl.config(text=f"Version {release['version']} failed to start "
+                                            f"here and was rolled back, so it is skipped.")
             else:
                 self.update_lbl.config(text=f"Version {__version__}. You have the latest.")
             self.draw_update_buttons()

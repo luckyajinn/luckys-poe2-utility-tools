@@ -8,7 +8,7 @@ $MenuDir = Join-Path ([Environment]::GetFolderPath('Programs')) $AppName
 Write-Host "Uninstalling $AppName"
 
 Get-CimInstance Win32_Process -Filter "Name='pythonw.exe' OR Name='python.exe'" |
-    Where-Object { $_.CommandLine -like '*luckys_tools*' } |
+    Where-Object { $_.CommandLine -like '*luckys_tools*' -or $_.CommandLine -like '*LuckysPOE2UtilityTools*' } |
     ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
 
 foreach ($Link in @(

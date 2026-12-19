@@ -97,8 +97,16 @@ def parse_exchange(boxes):
     top = min(want_lbl["y1"], have_lbl["y1"])
     bottom = order_btn["y0"]
 
+    # The market ratio sits inside the window: ignore clocks or chat
+    # timestamps elsewhere on screen that also look like "12:34".
+    span = have_lbl["x1"] - want_lbl["x0"]
+    left, right = want_lbl["x0"] - 0.5 * span, have_lbl["x1"] + 0.5 * span
+    title = find_anchor(boxes, "currencyexchange")
+    upper = (title["y0"] if title else top - 400) - 20
     ratio = None
     for b in sorted(boxes, key=lambda b: b["yc"]):
+        if not (left <= b["xc"] <= right and upper <= b["yc"] <= order_btn["y1"]):
+            continue
         m = RATIO_RE.search(b["text"])
         if m:
             ratio = (to_number(m.group(1)), to_number(m.group(2)))
@@ -399,6 +407,8 @@ class ExchangeState:
     def new_alerts(self, loops):
         """Loops that just crossed the alert threshold."""
         threshold = float(self.cfg["alert_margin_pct"]) / 100
+        # Forget loops that dropped out (expired rates), so a later good read alerts again.
+        self.alerted &= {tuple(lp["cycle"]) for lp in loops}
         hits = []
         for lp in loops:
             key = tuple(lp["cycle"])
