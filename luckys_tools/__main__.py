@@ -10,6 +10,23 @@ import json
 import sys
 
 
+def guard_update():
+    """Started without launch.py (older shortcuts): run its update check here."""
+    import importlib.util
+    import os
+    from pathlib import Path
+    if os.environ.get("LUCKYS_LAUNCHED"):
+        return
+    launcher = Path(__file__).resolve().parent.parent / "launch.py"
+    try:
+        spec = importlib.util.spec_from_file_location("luckys_launch", launcher)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        mod.check_pending_update()
+    except Exception:
+        pass
+
+
 def main(argv):
     if len(argv) == 2 and argv[0] in ("--test-exchange", "--test-logbook"):
         from .core import load_image, ocr_boxes
@@ -26,6 +43,8 @@ def main(argv):
             print(json.dumps(panel, indent=2))
         return 0
 
+    if "--demo" not in argv:
+        guard_update()
     from .core import dpi_aware, load_config
     from .logbook import load_rumours
     from .ui import App

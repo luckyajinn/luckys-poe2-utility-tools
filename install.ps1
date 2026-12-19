@@ -54,21 +54,21 @@ function New-AppShortcut([string]$Path, [string]$Target, [string]$Arguments) {
     $s.Save()
 }
 New-Item -ItemType Directory -Force -Path $MenuDir | Out-Null
-New-AppShortcut (Join-Path $MenuDir "$AppName.lnk") $PythonW '-m luckys_tools'
+New-AppShortcut (Join-Path $MenuDir "$AppName.lnk") $PythonW "`"$(Join-Path $Dest 'launch.py')`""
 New-AppShortcut (Join-Path $MenuDir "Uninstall $AppName.lnk") 'powershell.exe' `
     "-NoProfile -ExecutionPolicy Bypass -File `"$(Join-Path $Dest 'uninstall.ps1')`""
-New-AppShortcut (Join-Path ([Environment]::GetFolderPath('Desktop')) "$AppName.lnk") $PythonW '-m luckys_tools'
+New-AppShortcut (Join-Path ([Environment]::GetFolderPath('Desktop')) "$AppName.lnk") $PythonW "`"$(Join-Path $Dest 'launch.py')`""
 
 $Startup = Join-Path ([Environment]::GetFolderPath('Startup')) "$AppName.lnk"
 $Answer = Read-Host 'Start it automatically when you sign in to Windows? (y/N)'
 if ($Answer -match '^[Yy]') {
-    New-AppShortcut $Startup $PythonW '-m luckys_tools'
+    New-AppShortcut $Startup $PythonW "`"$(Join-Path $Dest 'launch.py')`""
 } elseif (Test-Path $Startup) {
     Remove-Item $Startup
 }
 
 # 5. Start it
-Start-Process -FilePath $PythonW -ArgumentList '-m luckys_tools' -WorkingDirectory $Dest
+Start-Process -FilePath $PythonW -ArgumentList "`"$(Join-Path $Dest 'launch.py')`"" -WorkingDirectory $Dest
 Write-Host ''
 Write-Host "Installed. Open it any time from the Start menu or the desktop shortcut." -ForegroundColor Green
 Write-Host 'It updates itself, so you do not need to run this installer again.'

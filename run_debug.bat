@@ -1,5 +1,5 @@
 @echo off
-rem Same as run.bat, but keeps a console open so you can see errors.
+rem Same as the Start menu shortcut, but keeps a console open so you can see errors.
 cd /d "%~dp0"
-py -3 -m luckys_tools
+py -3 launch.py
 pause

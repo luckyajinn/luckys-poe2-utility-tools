@@ -17,13 +17,15 @@ import zipfile
 from pathlib import Path
 
 from . import __version__
-from .core import APP_DIR, is_windows
+from .core import APP_DIR, DATA_DIR, is_windows
 
 REPO = "luckyajinn/luckys-poe2-utility-tools"
 BRANCH = "main"
 API = f"https://api.github.com/repos/{REPO}/contents/luckys_tools/__init__.py?ref={BRANCH}"
 RELEASES_PAGE = f"https://github.com/{REPO}"
-KEEP = {"data", ".git"}       # never replaced or removed by an update
+KEEP = {"data", ".git", "luckys_tools.prev", "luckys_tools.bad"}   # never touched by an update
+PENDING = DATA_DIR / "update_pending.json"     # removed once the new version runs fine
+SKIP = DATA_DIR / "skip_version.txt"           # a version that was rolled back
 
 
 def parse_version(text):
@@ -47,8 +49,18 @@ def latest_release(timeout=10):
             "page": RELEASES_PAGE}
 
 
+def skipped_version():
+    try:
+        return SKIP.read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+
+
 def is_newer(release):
-    return bool(release) and parse_version(release["version"]) > parse_version(__version__)
+    """True for a higher version that was not rolled back before."""
+    if not release or release["version"] == skipped_version():
+        return False
+    return parse_version(release["version"]) > parse_version(__version__)
 
 
 def install(release, timeout=60):
@@ -64,8 +76,7 @@ def install(release, timeout=60):
         tmp = Path(tmp)
         with zipfile.ZipFile(io.BytesIO(blob)) as z:
             for name in z.namelist():                  # refuse paths that escape
-                target = (tmp / name).resolve()
-                if not str(target).startswith(str(tmp.resolve())):
+                if not (tmp / name).resolve().is_relative_to(tmp.resolve()):
                     raise ValueError("Update archive has an unsafe path.")
             z.extractall(tmp)
         roots = [p for p in tmp.iterdir() if p.is_dir()]
@@ -74,8 +85,10 @@ def install(release, timeout=60):
         src = roots[0]
 
         # Replace the code package as a whole, so removed files go away too.
+        # The old package is kept as luckys_tools.prev until the new version
+        # has run for a while; launch.py rolls back to it after failed starts.
         pkg = APP_DIR / "luckys_tools"
-        backup = APP_DIR / "luckys_tools.old"
+        backup = APP_DIR / "luckys_tools.prev"
         if backup.exists():
             shutil.rmtree(backup)
         pkg.rename(backup)
@@ -86,7 +99,9 @@ def install(release, timeout=60):
                 shutil.rmtree(pkg)
             backup.rename(pkg)
             raise
-        shutil.rmtree(backup, ignore_errors=True)
+        DATA_DIR.mkdir(parents=True, exist_ok=True)
+        PENDING.write_text(json.dumps({"from": __version__, "to": release["version"],
+                                       "boots": 0}), encoding="utf-8")
 
         for item in src.iterdir():
             if item.name in KEEP or item.name == "luckys_tools":
@@ -123,6 +138,26 @@ def install_requirements():
                    cwd=APP_DIR, check=True, creationflags=flags)
 
 
+def confirm_update():
+    """The running version started and ran fine: forget the backup."""
+    if PENDING.exists():
+        try:
+            info = json.loads(PENDING.read_text(encoding="utf-8"))
+            if info.get("to") != __version__:
+                return               # the pending update is not the one running
+            PENDING.unlink()
+        except (OSError, ValueError):
+            return
+        shutil.rmtree(APP_DIR / "luckys_tools.prev", ignore_errors=True)
+
+
+def launch_command():
+    launcher = APP_DIR / "launch.py"
+    if launcher.exists():
+        return [sys.executable, str(launcher)]
+    return [sys.executable, "-m", "luckys_tools"]
+
+
 def restart():
     """Start a fresh copy of the app. The caller closes this one."""
-    subprocess.Popen([sys.executable, "-m", "luckys_tools"], cwd=APP_DIR)
+    subprocess.Popen(launch_command(), cwd=APP_DIR)

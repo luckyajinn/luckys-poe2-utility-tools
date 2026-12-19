@@ -152,6 +152,7 @@ class App:
         if not demo:
             self.start_hotkeys()
             threading.Thread(target=self.preload_ocr, daemon=True).start()
+            self.root.after(30000, self.confirm_update)
             if cfg.get("check_updates", True):
                 threading.Thread(target=self.check_updates, daemon=True).start()
         self.root.after(100, self.tick)
@@ -315,7 +316,16 @@ class App:
         if not self.demo:
             save_config(self.cfg)
 
+    def confirm_update(self):
+        from . import updater
+        try:
+            updater.confirm_update()
+        except Exception:
+            pass
+
     def quit(self):
+        if not self.demo:
+            self.confirm_update()
         self.save()
         self.root.destroy()
 
