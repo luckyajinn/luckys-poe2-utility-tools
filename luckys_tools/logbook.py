@@ -272,6 +272,23 @@ class LogbookState:
                     " | ".join(self.rumours.get(n) or "?" for n in names)],
                    self.log_path)
 
+    def history(self):
+        """All-time numbers from rumours_log.csv: books, and how many had S or A."""
+        path = self.log_path or LOG_PATH
+        books = s_books = a_books = 0
+        try:
+            with path.open(encoding="utf-8") as f:
+                for row in csv.DictReader(f):
+                    grades = [t.strip().split(" ")[0] for t in row.get("island_types", "").split("|")]
+                    books += 1
+                    if "S" in grades:
+                        s_books += 1
+                    if "S" in grades or "A" in grades:
+                        a_books += 1
+        except (OSError, ValueError):
+            pass
+        return {"books": books, "s": s_books, "a_or_better": a_books}
+
     def best_grade(self):
         if not self.last:
             return None

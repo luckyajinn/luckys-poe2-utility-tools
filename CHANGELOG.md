@@ -8,6 +8,7 @@
   range, the chance of one in the next 100 screens, and your dry streak.
 - Ritual session summary: active time, screens per hour, and the best BUY
   favour offered per hour.
+- Logbook all-time summary: books read and how often a book has an S or A island.
 - Price check: F9, then Ctrl+C over any item, shows its poe.ninja price.
 - Exchange keeps every rate you read in data/exchange_log.csv and shows each
   pair's 7 day range in the expanded view.

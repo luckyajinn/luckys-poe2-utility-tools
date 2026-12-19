@@ -129,6 +129,8 @@ class LogbookTests(unittest.TestCase):
             lb.reset()
             self.assertEqual(lb.handle(p, True), "new")
             self.assertEqual(lb.section, 2)
+            hist = lb.history()
+            self.assertEqual(hist, {"books": 2, "s": 0, "a_or_better": 2})
 
 
 ITEM = "Item Class: Belts\nRarity: Unique\nMageblood\nUtility Belt\n--------\nRequirements:\n"

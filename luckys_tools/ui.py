@@ -1203,7 +1203,8 @@ class App:
                 clear(self.more)
             return
         tally = lb.tally()
-        if not self.rebuild("more", ("lb-more", lb.section, tuple(r["name"] for r in tally))):
+        if not self.rebuild("more", ("lb-more", lb.section, tuple(r["name"] for r in tally),
+                                     len(lb.seen_sets))):
             return
         clear(self.more)
         self.section_title(self.more, f"Section {lb.section}, best first")
@@ -1217,6 +1218,13 @@ class App:
             tk.Label(row, text=r["name"], bg=BG, fg=TEXT, font=font(9)).pack(
                 side="left", padx=(self.px(6), 0))
             tk.Label(row, text=" " + r["island"], bg=BG, fg=FAINT, font=font(8)).pack(side="left")
+        hist = lb.history()
+        if hist["books"]:
+            self.section_title(self.more, "All time", f"{hist['books']:,} books")
+            self.kv_row(self.more, "Books with an S island",
+                        f"{hist['s'] / hist['books'] * 100:.0f}%")
+            self.kv_row(self.more, "Books with an A island or better",
+                        f"{hist['a_or_better'] / hist['books'] * 100:.0f}%")
 
     # ------------------------------------------------------------ settings
 
