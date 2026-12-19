@@ -194,11 +194,12 @@ def cost_from_boxes(boxes):
 # ---------------------------------------------------------------- odds
 
 def _poisson_cdf(k, lam):
-    term = total = math.exp(-lam)
-    for i in range(1, k + 1):
-        term *= lam / i
-        total += term
-    return total
+    """P(X <= k), summed in log space so large counts do not underflow."""
+    if lam <= 0:
+        return 1.0
+    logs = [-lam + i * math.log(lam) - math.lgamma(i + 1) for i in range(k + 1)]
+    top = max(logs)
+    return min(1.0, math.exp(top) * sum(math.exp(x - top) for x in logs))
 
 
 def poisson_range(count, tail=0.025):
@@ -241,6 +242,9 @@ class RitualState:
         self.stats.setdefault("best_n", 0)
         self.stats.setdefault("active_seconds", 0.0)   # time spent between favour screens
         self.stats.setdefault("last_screen", {})       # screen number a chase item was last seen
+        # screens counted while time was tracked: hours per item use only these,
+        # so screens from before time tracking do not distort the hours
+        self.stats.setdefault("timed_screens", 0)
         self.last_activity = None
         self.armed_until = 0.0
         self.last_clip = None
@@ -294,15 +298,20 @@ class RitualState:
     def hours(self):
         return self.stats.get("active_seconds", 0.0) / 3600
 
+    def hours_per_screen(self):
+        timed = self.stats.get("timed_screens", 0)
+        return self.hours() / timed if timed >= 50 else None
+
     def chase_eta(self, count):
         """Plain text: how often you see an item, in screens and Ritual hours."""
-        screens, hours = self.stats.get("screens", 0), self.hours()
+        screens = self.stats.get("screens", 0)
+        per = self.hours_per_screen()
         if not count:
-            when = f" over {hours:.1f} h" if hours >= 0.1 else ""
+            when = f" (about {screens * per:.1f} h)" if per else ""
             return f"none in {screens:,} screens{when}"
         text = f"1 in {screens / count:,.0f} screens"
-        if hours >= 0.5:
-            text += f", about {hours / count:.1f} h each"
+        if per:
+            text += f", about {screens / count * per:.1f} h each"
         return text
 
     def chase_odds(self, name, count):
@@ -327,6 +336,8 @@ class RitualState:
 
     def new_screen(self, now=None):
         now = now or time.time()
+        if self.last_activity is not None and 0 < now - self.last_activity < 600:
+            self.stats["timed_screens"] = self.stats.get("timed_screens", 0) + 1
         self.track_time(now)
         self.finish_screen()
         self.items = []

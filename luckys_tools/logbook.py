@@ -279,13 +279,14 @@ class LogbookState:
         try:
             with path.open(encoding="utf-8") as f:
                 for row in csv.DictReader(f):
-                    grades = [t.strip().split(" ")[0] for t in row.get("island_types", "").split("|")]
+                    grades = [t.strip().split(" ")[0].upper()
+                              for t in (row.get("island_types") or "").split("|")]
                     books += 1
                     if "S" in grades:
                         s_books += 1
                     if "S" in grades or "A" in grades:
                         a_books += 1
-        except (OSError, ValueError):
+        except (OSError, ValueError, csv.Error):
             pass
         return {"books": books, "s": s_books, "a_or_better": a_books}
 

@@ -97,6 +97,28 @@ class HistoryTests(unittest.TestCase):
                              "7d: 245 to 250 (2 reads)")
 
 
+class BadFileTests(unittest.TestCase):
+    def test_truncated_exchange_log_is_skipped(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "log.csv"
+            now = time.time()
+            path.write_text("time,league,have,want,have_qty,want_qty,rate\n"
+                            f"{now},,Divine Orb,Exalted Orb,1,240,240\n"
+                            f"{now},,Divine Orb,Exalted Orb,1,250,250\n"
+                            f"{now},Std,Divine\n")
+            h = exchange.RateHistory(path)
+            self.assertEqual(h.range_text("Divine Orb", "Exalted Orb"), "7d: 240 to 250 (2 reads)")
+
+    def test_truncated_rumours_log_is_skipped(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "log.csv"
+            path.write_text("time,section,logbook,rumours,island_types\n"
+                            "t,1,X,a | b,S x | C y\n"
+                            "t,1\n")
+            lb = logbook.LogbookState(cfg(), {}, path)
+            self.assertEqual(lb.history()["s"], 1)
+
+
 class LogbookTests(unittest.TestCase):
     def test_typo_snaps_to_preset(self):
         for raw, want in (("Warw but risks", "Warm but risky"), ("Cold as lce", "Cold as ice"),
@@ -231,9 +253,20 @@ class RitualTests(unittest.TestCase):
         self.rt.new_screen(t + 60)              # one minute of farming
         self.rt.new_screen(t + 60 + 3600)       # an hour away does not count
         self.assertAlmostEqual(self.rt.stats["active_seconds"], 60)
-        self.rt.stats.update(screens=2000, active_seconds=40 * 3600)
+        self.rt.stats.update(screens=2000, timed_screens=2000, active_seconds=40 * 3600)
         self.assertEqual(self.rt.chase_eta(2), "1 in 1,000 screens, about 20.0 h each")
-        self.assertEqual(self.rt.chase_eta(0), "none in 2,000 screens over 40.0 h")
+        self.assertEqual(self.rt.chase_eta(0), "none in 2,000 screens (about 40.0 h)")
+
+    def test_hours_after_upgrade_use_only_timed_screens(self):
+        # 1,903 screens from before time tracking, then one hour with 60 timed screens
+        self.rt.stats.update(screens=1963, timed_screens=60, active_seconds=3600)
+        self.assertEqual(self.rt.chase_eta(9), "1 in 218 screens, about 3.6 h each")
+        self.rt.stats.update(timed_screens=10)
+        self.assertEqual(self.rt.chase_eta(9), "1 in 218 screens")     # too little timing yet
+
+    def test_large_counts_do_not_underflow(self):
+        lo, hi = ritual.poisson_range(800)
+        self.assertTrue(740 < lo < 760 and 840 < hi < 860)
 
     def test_chase_odds(self):
         self.rt.stats.update(screens=100)

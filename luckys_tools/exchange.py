@@ -334,17 +334,24 @@ class RateHistory:
         self.days = days
         self.rows = {}                       # (have, want) -> [(time, rate)]
         cutoff = time.time() - days * 86400
+        self.league = ""
         try:
             with self.path.open(encoding="utf-8") as f:
                 for r in csv.DictReader(f):
-                    t, rate = float(r["time"]), float(r["rate"])
-                    if t >= cutoff:
-                        self.rows.setdefault((r["have"], r["want"]), []).append((t, rate))
-        except (OSError, ValueError, KeyError):
+                    try:                      # skip a cut-off or hand-edited row
+                        t, rate = float(r["time"]), float(r["rate"])
+                        key = (r.get("league") or "", r["have"], r["want"])
+                    except (ValueError, KeyError, TypeError):
+                        continue
+                    if t >= cutoff and None not in key:
+                        self.rows.setdefault(key, []).append((t, rate))
+        except (OSError, csv.Error):
             pass
 
     def add(self, pair, league=""):
-        self.rows.setdefault((pair["have"], pair["want"]), []).append((pair["time"], pair["rate"]))
+        self.league = league
+        self.rows.setdefault((league, pair["have"], pair["want"]), []).append(
+            (pair["time"], pair["rate"]))
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             new = not self.path.exists()
@@ -360,11 +367,12 @@ class RateHistory:
     def range_text(self, have, want, now=None):
         """'7d: 238 to 251 (12 reads)' in the same units as rate_text, or ''."""
         now = now or time.time()
-        rates = [r for t, r in self.rows.get((have, want), []) if now - t <= self.days * 86400]
+        rates = [r for t, r in self.rows.get((self.league, have, want), [])
+                 if now - t <= self.days * 86400]
         if len(rates) < 2:
             return ""
         lo, hi = min(rates), max(rates)
-        if rates[-1] >= 1:
+        if sum(rates) / len(rates) >= 1:      # one orientation for the whole range
             a, b = lo, hi
         else:                                # shown as "N have = 1 want"
             a, b = 1 / hi, 1 / lo
@@ -379,6 +387,8 @@ class ExchangeState:
     def __init__(self, cfg, history=None):
         self.cfg = cfg
         self.history = history
+        if history is not None:
+            history.league = cfg.get("league") or ""
         self.edges = {}            # (have, want) -> pair dict with "time"
         self.last = None           # last pair read
         self.error = None          # last error text, cleared by a good read

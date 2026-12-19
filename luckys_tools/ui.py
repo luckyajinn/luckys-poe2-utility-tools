@@ -1113,8 +1113,7 @@ class App:
                              ("Your average screen (all time)",
                               div_text(rt.average_best()) if rt.average_best() else "after 5 screens")):
             self.kv_row(self.more, label, value)
-        self.section_title(self.more, "Chase items seen",
-                           f"All time, {rt.hours():.1f} h" if rt.hours() >= 0.1 else "All time")
+        self.section_title(self.more, "Chase items seen", "All time")
         for name, count in record:
             self.kv_row(self.more, name, rt.chase_eta(count),
                         GRADE_COLORS["S"] if count else TEXT)
