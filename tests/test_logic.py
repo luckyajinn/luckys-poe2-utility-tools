@@ -80,6 +80,23 @@ class ExchangeTests(unittest.TestCase):
                          "40 Exalted = 1 Reaver Catalyst")
 
 
+class HistoryTests(unittest.TestCase):
+    def test_history_survives_restart_and_gives_range(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "log.csv"
+            h = exchange.RateHistory(path)
+            s = exchange.ExchangeState(cfg(), h)
+            now = time.time()
+            for i, r in enumerate((240, 251, 238)):
+                s.add(pair("Divine Orb", "Exalted Orb", 1, r), now - 100 + i)
+            again = exchange.RateHistory(path)
+            self.assertEqual(again.range_text("Divine Orb", "Exalted Orb"), "7d: 238 to 251 (3 reads)")
+            s.add(pair("Exalted Orb", "Divine Orb", 245, 1), now)
+            s.add(pair("Exalted Orb", "Divine Orb", 250, 1), now)
+            self.assertEqual(s.history.range_text("Exalted Orb", "Divine Orb"),
+                             "7d: 245 to 250 (2 reads)")
+
+
 class LogbookTests(unittest.TestCase):
     def test_typo_snaps_to_preset(self):
         for raw, want in (("Warw but risks", "Warm but risky"), ("Cold as lce", "Cold as ice"),

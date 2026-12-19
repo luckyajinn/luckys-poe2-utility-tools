@@ -90,6 +90,10 @@ Each direction is its own market: Divine to Exalted and Exalted to Divine
 must be read separately. Rates show the side that equals 1, for example
 `1 Divine = 244 Exalted` or `40 Exalted = 1 Reaver Catalyst`.
 
+Every rate you read is kept in `data/exchange_log.csv`. The expanded view shows
+each pair's range over the last 7 days, so you can tell whether today's rate
+is normal.
+
 The margin uses the market ratio. Orders at that ratio may fill only in part,
 so check the first trade of a run before committing more.
 

@@ -16,7 +16,7 @@ import tkinter as tk
 from . import __version__
 from .core import (DATA_DIR, HOTKEY_LABELS, RUMOURS_PATH, capture, hotkey_conflicts,
                    hotkey_label, is_windows, resolve_hotkey, cursor_pos, clipboard_seq, ocr_boxes, ocr_ready, save_config)
-from .exchange import (ExchangeState, clock, fmt_num, parse_exchange, rate_text,
+from .exchange import (ExchangeState, RateHistory, clock, fmt_num, parse_exchange, rate_text,
                        region_from_boxes, route_text, run_text, short)
 from .logbook import LogbookState, parse_panel
 from .ritual import Prices, RitualState, cost_from_boxes
@@ -93,7 +93,7 @@ class App:
     def __init__(self, cfg, rumours, demo=False):
         self.cfg = cfg
         self.demo = demo
-        self.cx = ExchangeState(cfg)
+        self.cx = ExchangeState(cfg, None if demo else RateHistory())
         self.lb = LogbookState(cfg, rumours)
         self.prices = Prices(cfg)
         self.rt = RitualState(cfg, self.prices)
@@ -880,6 +880,10 @@ class App:
                     bar = Bar(row, self.scale, BG)
                     bar.c.pack(side="right", pady=self.px(6))
                     self.add_live("more", lambda t, b=bar, e=e: b.set(cx.time_left(e, t) / cx.max_age()))
+                hist = cx.history.range_text(have, want, now) if cx.history else ""
+                if hist:
+                    tk.Label(self.more, text="  " + hist, bg=BG, fg=FAINT, font=font(8),
+                             anchor="w").pack(fill="x")
 
     def draw_best_loop(self, best, threshold, now):
         plans = self.cx.plans(best, now) if best["margin"] > 0 else []

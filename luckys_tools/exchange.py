@@ -3,13 +3,17 @@
 Logic only; the window lives in ui.py. Nothing here sends input to the game.
 """
 
+import csv
 import difflib
 import math
 import re
 import time
 from fractions import Fraction
 
-from .core import norm
+from .core import DATA_DIR, norm
+
+HISTORY_PATH = DATA_DIR / "exchange_log.csv"
+HISTORY_HEADER = ["time", "league", "have", "want", "have_qty", "want_qty", "rate"]
 
 KNOWN_CURRENCIES = [
     "Exalted Orb", "Greater Exalted Orb", "Perfect Exalted Orb",
@@ -320,13 +324,61 @@ def clock(seconds):
     return f"{seconds // 60}:{seconds % 60:02d}"
 
 
+# ---------------------------------------------------------------- history
+
+class RateHistory:
+    """Every rate you read, kept in data/exchange_log.csv, with recent ranges."""
+
+    def __init__(self, path=None, days=7):
+        self.path = path or HISTORY_PATH
+        self.days = days
+        self.rows = {}                       # (have, want) -> [(time, rate)]
+        cutoff = time.time() - days * 86400
+        try:
+            with self.path.open(encoding="utf-8") as f:
+                for r in csv.DictReader(f):
+                    t, rate = float(r["time"]), float(r["rate"])
+                    if t >= cutoff:
+                        self.rows.setdefault((r["have"], r["want"]), []).append((t, rate))
+        except (OSError, ValueError, KeyError):
+            pass
+
+    def add(self, pair, league=""):
+        self.rows.setdefault((pair["have"], pair["want"]), []).append((pair["time"], pair["rate"]))
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            new = not self.path.exists()
+            with self.path.open("a", newline="", encoding="utf-8") as f:
+                w = csv.writer(f)
+                if new:
+                    w.writerow(HISTORY_HEADER)
+                w.writerow([round(pair["time"], 1), league, pair["have"], pair["want"],
+                            pair["have_qty"], pair["want_qty"], round(pair["rate"], 8)])
+        except OSError:
+            pass                             # a locked CSV must not stop reading
+
+    def range_text(self, have, want, now=None):
+        """'7d: 238 to 251 (12 reads)' in the same units as rate_text, or ''."""
+        now = now or time.time()
+        rates = [r for t, r in self.rows.get((have, want), []) if now - t <= self.days * 86400]
+        if len(rates) < 2:
+            return ""
+        lo, hi = min(rates), max(rates)
+        if rates[-1] >= 1:
+            a, b = lo, hi
+        else:                                # shown as "N have = 1 want"
+            a, b = 1 / hi, 1 / lo
+        return f"{self.days}d: {fmt_num(a)} to {fmt_num(b)} ({len(rates)} reads)"
+
+
 # ---------------------------------------------------------------- state
 
 class ExchangeState:
     """Stored rates plus everything the window needs to draw."""
 
-    def __init__(self, cfg):
+    def __init__(self, cfg, history=None):
         self.cfg = cfg
+        self.history = history
         self.edges = {}            # (have, want) -> pair dict with "time"
         self.last = None           # last pair read
         self.error = None          # last error text, cleared by a good read
@@ -338,6 +390,8 @@ class ExchangeState:
         self.edges[(pair["have"], pair["want"])] = pair
         self.last = pair
         self.error = None
+        if self.history is not None:
+            self.history.add(pair, self.cfg.get("league") or "")
 
     def clear(self):
         self.edges.clear()
