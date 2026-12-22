@@ -33,6 +33,12 @@ jobs:
           & .\python\python.exe -m luckys_tools --test-logbook "$env:GITHUB_WORKSPACE\docs\samples\logbook_map.png"
           if ($LASTEXITCODE -ne 0) { throw "OCR check failed" }
           & .\python\python.exe -m pip --version
+          # Start the window itself (demo data, no hotkeys) and make sure it keeps running
+          $app = Start-Process .\python\python.exe -ArgumentList "-m","luckys_tools","--demo","--expanded" -PassThru -RedirectStandardError "$env:RUNNER_TEMP\ui_err.txt"
+          Start-Sleep -Seconds 12
+          if ($app.HasExited) { Get-Content "$env:RUNNER_TEMP\ui_err.txt"; throw "the window closed or crashed at start" }
+          Stop-Process -Id $app.Id -Force
+          Write-Host "window started and kept running"
           Pop-Location
           Start-Process "$dir\unins000.exe" -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES" -Wait
           if (Test-Path "$dir\luckys_tools") { throw "uninstall left the program behind" }
