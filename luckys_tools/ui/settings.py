@@ -1,5 +1,11 @@
-"""The Settings window. Changes apply and save as soon as you make them."""
+"""The Settings window. Changes apply and save as soon as you make them.
 
+One row per topic shows the topic and a one-line summary of its current
+values. Clicking a row opens it; one topic is open at a time. Each field has
+a short helper line under its label.
+"""
+
+import re
 import threading
 import tkinter as tk
 
@@ -9,13 +15,60 @@ from .theme import P, THEMES, current, font, mono
 from .views.logbook import GRADE_SOURCE
 from .widgets import clear, open_path, set_icon
 
+WIDTH = 520           # content width before scaling
+SUMMARY_CHARS = 60    # longer summaries are cut with "..."
+
+
+def num(value):
+    """2.0 -> '2', 1.5 -> '1.5'."""
+    return f"{value:g}" if isinstance(value, float) else str(value)
+
+
+class ThinScroll:
+    """A narrow scrollbar drawn in theme colours (tk.Scrollbar is native on Windows)."""
+
+    def __init__(self, parent, canvas, width):
+        self.canvas = canvas
+        self.w = width
+        self.c = tk.Canvas(parent, width=width, bg=P["bg"], highlightthickness=0, bd=0,
+                           cursor="hand2")
+        self.thumb = self.c.create_rectangle(0, 0, width, 0, fill=P["line"], width=0)
+        self.first, self.last = 0.0, 1.0
+        self.grab = None
+        self.c.bind("<Configure>", lambda e: self.redraw())
+        self.c.bind("<ButtonPress-1>", self.press)
+        self.c.bind("<B1-Motion>", self.motion)
+        self.c.bind("<ButtonRelease-1>", lambda e: self.c.itemconfig(self.thumb, fill=P["line"]))
+
+    def set(self, first, last):
+        self.first, self.last = float(first), float(last)
+        self.redraw()
+
+    def redraw(self):
+        h = self.c.winfo_height()
+        self.c.coords(self.thumb, 1, int(self.first * h), self.w - 1, int(self.last * h))
+
+    def press(self, e):
+        h = max(1, self.c.winfo_height())
+        frac = e.y / h
+        if not self.first <= frac <= self.last:       # click on the track: jump there
+            self.canvas.yview_moveto(max(0.0, frac - (self.last - self.first) / 2))
+        self.grab = (e.y, self.first)
+        self.c.itemconfig(self.thumb, fill=P["faint"])
+
+    def motion(self, e):
+        if self.grab:
+            y0, first0 = self.grab
+            self.canvas.yview_moveto(first0 + (e.y - y0) / max(1, self.c.winfo_height()))
+
 
 class Settings:
     """Changes apply and save as soon as you make them."""
 
+    TOPICS = ("General", "Exchange", "Logbook", "Ritual", "Hotkeys", "Files", "Updates")
+
     def __init__(self, app):
         self.app = app
-        cfg = app.cfg
         w = self.win = tk.Toplevel(app.root)
         app.settings_win = w
         w.title("Settings")
@@ -25,135 +78,279 @@ class Settings:
         w.resizable(False, False)
         w.protocol("WM_DELETE_WINDOW", self.close)
         px = app.px
+        self.width = px(WIDTH)
+        self.wrap = self.width - px(150)
         self.msg = None
         self.listener = None
         self.closing = False
+        self.key_buttons = {}
+        self.rows = {}          # topic -> dict of row widgets
+        self.panels = {}        # topic -> frame with its fields
+        self.saved_job = None
+
         # A canvas lets the page scroll when it is taller than the screen.
         self.canvas = tk.Canvas(w, bg=P["bg"], highlightthickness=0, bd=0)
-        self.scroll = tk.Scrollbar(w, orient="vertical", command=self.canvas.yview)
+        self.scroll = ThinScroll(w, self.canvas, px(6))
         self.canvas.configure(yscrollcommand=self.scroll.set)
         self.canvas.pack(side="left", fill="both", expand=True)
-        body = tk.Frame(self.canvas, bg=P["bg"], padx=px(14), pady=px(10))
+        body = self.body = tk.Frame(self.canvas, bg=P["bg"])
         self.canvas.create_window((0, 0), window=body, anchor="nw")
-        self.body = body
+        tk.Frame(body, bg=P["bg"], width=self.width, height=0).pack()      # width strut
 
-        self.group("General")
-        self.theme_choice()
-        self.number("Fold the flyout away after (seconds, 0 = stay open)",
-                    "flyout_fold_seconds", int, 0, 600)
-        self.toggle("Open the tool's flyout when a read key is pressed", "open_flyout_on_read")
-        self.number("Monitor to read (1 is the main one)", "monitor", int, 1, 16)
-        self.toggle("Keep window on top", "always_on_top", app.apply_window_settings)
-        self.toggle("Start hidden (show it with the show/hide key)", "start_hidden")
-        self.toggle("Show the window when a read key is pressed", "show_on_read")
-        self.number("Window opacity (0.3 to 1.0)", "opacity", float, 0.3, 1.0,
-                    app.apply_window_settings)
-
-        self.group("Exchange")
-        self.number("Rates expire after (seconds)", "max_age_seconds", int, 10, 3600)
-        self.number("Highlight loops at or above (%)", "alert_margin_pct", float, -100, 1000)
-        self.toggle("Sound when a loop clears it", "alert_sound")
-        self.text_field("Start runs with (blank = route start)", "plan_start",
-                        after=lambda: app.sig.clear())
-
-        self.group("Logbook")
-        self.number("Auto read interval (seconds)", "auto_interval_seconds", float, 0.5, 60)
-        self.number("Turn auto read off after idle (minutes, 0 = never)", "auto_off_minutes",
-                    float, 0, 600)
-
-        self.group("Ritual")
-        self.number("Mark favours worth at least this as BUY (Divine)", "buy_min_div",
-                    float, 0, 100000)
-        self.number("Count favours worth at least this as chase (Divine)", "chase_min_div",
-                    float, 1, 100000)
-        self.toggle("Read the Tribute cost from the tooltip (OCR)", "ritual_read_cost")
-        self.text_field("League for prices (empty = current)", "league",
-                        after=app.prices.refresh_async)
-
-        self.group("Hotkeys")
-        tk.Label(body, text="Click a key, then press the new one. Esc cancels. Exchange and "
-                            "Logbook can share keys: a shared key acts on the view on screen. "
-                            "Keys also reach the game, so pick ones the game does not use.",
-                 bg=P["bg"], fg=P["faint"], font=font(8), justify="left", anchor="w",
-                 wraplength=px(380)).pack(fill="x", pady=(0, px(4)))
-        self.key_buttons = {}
-        for action, label in HOTKEY_LABELS.items():
-            row = tk.Frame(body, bg=P["bg"])
-            row.pack(fill="x", pady=px(1))
-            tk.Label(row, text=label, bg=P["bg"], fg=P["text"], font=font(9)).pack(side="left")
-            b = tk.Label(row, text=hotkey_label(cfg["hotkeys"][action]), bg=P["panel"], fg=P["text"],
-                         font=mono(9), width=12, cursor="hand2",
-                         highlightthickness=1, highlightbackground=P["line"])
-            b.pack(side="right")
-            b.bind("<Button-1>", lambda e, a=action: self.rebind(a))
-            self.key_buttons[action] = b
-
-        self.group("Files")
-        row = tk.Frame(body, bg=P["bg"])
-        row.pack(fill="x", pady=px(2))
-        self.button(row, "Open data folder", lambda: open_path(DATA_DIR))
-        self.button(row, "Edit grades", lambda: open_path(RUMOURS_PATH))
-        self.button(row, "Reset position", self.reset_position)
-        self.button(row, "Quit app", self.app.quit)
-        tk.Label(body, text=GRADE_SOURCE + " Your changes in rumours.json override them.",
-                 bg=P["bg"], fg=P["faint"], font=font(8), justify="left", anchor="w",
-                 wraplength=px(380)).pack(fill="x", pady=(px(6), 0))
-
-        self.group("Updates")
-        row = tk.Frame(body, bg=P["bg"])
-        row.pack(fill="x", pady=px(2))
-        self.update_lbl = tk.Label(row, text=self.update_text(), bg=P["bg"], fg=P["text"], font=font(9),
-                                   anchor="w", justify="left", wraplength=px(200))
-        self.update_lbl.pack(side="left")
-        self.update_btns = tk.Frame(row, bg=P["bg"])
-        self.update_btns.pack(side="right")
-        self.draw_update_buttons()
-        self.toggle("Check for updates (at startup and every 6 hours)", "check_updates")
-        self.toggle("Install updates automatically", "auto_update")
+        self.header()
+        self.rule(body)
+        builders = {"General": self.build_general, "Exchange": self.build_exchange,
+                    "Logbook": self.build_logbook, "Ritual": self.build_ritual,
+                    "Hotkeys": self.build_hotkeys, "Files": self.build_files,
+                    "Updates": self.build_updates}
+        for topic in self.TOPICS:
+            self.topic_row(topic)
+            panel = self.panels[topic] = tk.Frame(body, bg=P["panel"])
+            tk.Frame(panel, bg=P["accent"], width=px(3)).pack(side="left", fill="y")
+            self.panel = tk.Frame(panel, bg=P["panel"])
+            self.panel.pack(side="left", fill="both", expand=True, pady=(0, px(4)))
+            builders[topic]()
+            self.rows[topic]["rule"] = self.rule(body)
 
         self.msg = tk.Label(body, text="", bg=P["bg"], fg=P["wait"], font=font(9), anchor="w",
-                            justify="left", wraplength=px(380))
-        self.msg.pack(fill="x", pady=(px(8), 0))
-        tk.Label(body, text=f"Version {__version__}. Read-only: it never sends input to the game. "
-                            "Not affiliated with Grinding Gear Games.",
-                 bg=P["bg"], fg=P["faint"], font=font(8), justify="left", anchor="w",
-                 wraplength=px(380)).pack(fill="x", pady=(px(4), 0))
-        self.fit()
-        w.bind("<MouseWheel>", lambda e: self.canvas.yview_scroll(int(-e.delta / 120), "units"))
-        w.bind("<Button-4>", lambda e: self.canvas.yview_scroll(-1, "units"))
-        w.bind("<Button-5>", lambda e: self.canvas.yview_scroll(1, "units"))
+                            justify="left", wraplength=self.width - px(28))
+        self.foot = tk.Label(body, text=f"Version {__version__}. Read-only: it never sends "
+                                        "input to the game. Not affiliated with Grinding "
+                                        "Gear Games.",
+                             bg=P["bg"], fg=P["faint"], font=font(8), justify="left",
+                             anchor="w", wraplength=self.width - px(28))
+        self.foot.pack(fill="x", padx=px(14), pady=(px(8), px(10)))
 
-    def fit(self):
+        self.open_topic = None
+        self.open(getattr(app, "settings_topic", None) or "General", place=True)
+        self.refresh()
+        w.bind("<MouseWheel>", lambda e: self.wheel(int(-e.delta / 120)))
+        w.bind("<Button-4>", lambda e: self.wheel(-1))
+        w.bind("<Button-5>", lambda e: self.wheel(1))
+
+    # ---------------------------------------------------------- layout
+
+    def header(self):
+        px = self.app.px
+        head = tk.Frame(self.body, bg=P["bg"])
+        head.pack(fill="x", padx=px(14), pady=(px(10), px(8)))
+        tk.Label(head, text="Settings", bg=P["bg"], fg=P["text"],
+                 font=font(11, "bold")).pack(side="left")
+        self.tagline = tk.Label(head, text="", bg=P["bg"], fg=P["faint"], font=font(9))
+        self.tagline.pack(side="right")
+        self.show_tagline()
+
+    def show_tagline(self):
+        self.saved_job = None
+        if self.tagline.winfo_exists():
+            self.tagline.config(text="Saved as you change them", fg=P["faint"])
+
+    def rule(self, parent):
+        r = tk.Frame(parent, bg=P["line"], height=1)
+        r.pack(fill="x")
+        return r
+
+    def topic_row(self, topic):
+        px = self.app.px
+        bg = P["bg"]
+        row = tk.Frame(self.body, bg=bg, cursor="hand2")
+        row.pack(fill="x")
+        edge = tk.Frame(row, bg=bg, width=px(3))
+        edge.pack(side="left", fill="y")
+        name = tk.Label(row, text=topic, bg=bg, fg=P["text"], font=font(10, "bold"),
+                        width=9, anchor="w")
+        name.pack(side="left", padx=(px(11), px(6)), pady=px(8))
+        arrow = tk.Label(row, text="\u25BE", bg=bg, fg=P["faint"], font=font(9))
+        arrow.pack(side="right", padx=(px(6), px(14)))
+        summary = tk.Label(row, text="", bg=bg, fg=P["dim"], font=font(9), anchor="w")
+        summary.pack(side="left", fill="x", expand=True)
+        for wdg in (row, edge, name, arrow, summary):
+            wdg.bind("<Button-1>", lambda e, t=topic: self.open(t))
+        self.rows[topic] = {"row": row, "edge": edge, "name": name, "arrow": arrow,
+                            "summary": summary}
+
+    def open(self, topic, place=False):
+        """Open one topic and close the one that was open. Clicking the open one closes it."""
+        self.win.focus_set()                 # commit a field that is still being edited
+        old = self.open_topic
+        if old:
+            self.panels[old].pack_forget()
+            self.paint_row(old, False)
+        if topic == old and not place:
+            topic = None
+        self.open_topic = topic
+        self.app.settings_topic = topic or old
+        if topic:
+            self.panels[topic].pack(fill="x", after=self.rows[topic]["row"])
+            self.paint_row(topic, True)
+        self.fit(place)
+        self.canvas.yview_moveto(0)
+        if topic:
+            self.win.update_idletasks()
+            row_y = self.rows[topic]["row"].winfo_y()
+            total = max(1, self.body.winfo_reqheight())
+            if row_y + self.panels[topic].winfo_reqheight() > self.canvas.winfo_height():
+                self.canvas.yview_moveto(row_y / total)
+
+    def paint_row(self, topic, on):
+        r = self.rows[topic]
+        bg = P["panel"] if on else P["bg"]
+        for key in ("row", "name", "arrow", "summary"):
+            r[key].config(bg=bg)
+        r["edge"].config(bg=P["accent"] if on else bg)
+        r["arrow"].config(text="\u25B4" if on else "\u25BE")
+
+    def fit(self, place=False):
         """Size the window to its content, scrolling only if the screen is too short."""
         app, w = self.app, self.win
         w.update_idletasks()
-        width, height = self.body.winfo_reqwidth(), self.body.winfo_reqheight()
+        width, height = self.width, self.body.winfo_reqheight()
         room = int(w.winfo_screenheight() * 0.88)
+        self.scrollable = height > room
         self.canvas.configure(width=width, height=min(height, room),
                               scrollregion=(0, 0, width, height))
-        if height > room:
-            self.scroll.pack(side="right", fill="y")
-        x = app.root.winfo_x() + app.root.winfo_width() + app.px(12)
-        y = max(0, min(app.root.winfo_y(), w.winfo_screenheight() - min(height, room) - 60))
-        w.geometry(f"+{x}+{y}")
+        if self.scrollable and not self.scroll.c.winfo_manager():
+            self.scroll.c.pack(side="right", fill="y")
+        elif not self.scrollable and self.scroll.c.winfo_manager():
+            self.scroll.c.pack_forget()
+        if place:
+            x = app.root.winfo_x() + app.root.winfo_width() + app.px(12)
+            if x + width + app.px(20) > w.winfo_screenwidth():
+                x = max(0, app.root.winfo_x() - width - app.px(32))
+            y = max(0, min(app.root.winfo_y(), w.winfo_screenheight() - min(height, room) - 60))
+            w.geometry(f"+{x}+{y}")
+        else:
+            # an opened topic would run off the bottom of the screen: move up
+            m = re.match(r"\d+x\d+([+-]-?\d+)([+-]-?\d+)", w.geometry())
+            if m and int(m.group(2)) + min(height, room) + 60 > w.winfo_screenheight():
+                y = max(0, w.winfo_screenheight() - min(height, room) - 60)
+                w.geometry(f"{m.group(1)}+{y}")
 
-    def group(self, title):
-        tk.Label(self.body, text=title.upper(), bg=P["bg"], fg=P["accent"], font=font(8, "bold"),
-                 anchor="w").pack(fill="x", pady=(self.app.px(10), self.app.px(3)))
+    def wheel(self, units):
+        if getattr(self, "scrollable", False):
+            self.canvas.yview_scroll(units, "units")
+
+    # ---------------------------------------------------------- summaries
+
+    def summaries(self):
+        cfg = self.app.cfg
+        hk = cfg["hotkeys"]
+        on_top = "on top" if cfg["always_on_top"] else "not on top"
+        general = (f"{current[0].capitalize()} colours, {on_top}, "
+                   f"{round(float(cfg['opacity']) * 100)}% opacity, monitor {cfg['monitor']}")
+        start = f"start with {cfg['plan_start']}" if cfg.get("plan_start") else "start of route"
+        exchange = (f"Fresh {num(cfg['max_age_seconds'])} s, highlight at "
+                    f"{num(cfg['alert_margin_pct'])}%, {start}")
+        if cfg.get("alert_sound"):
+            exchange += ", sound on"
+        off = (f"off after {num(cfg['auto_off_minutes'])} idle minutes"
+               if cfg["auto_off_minutes"] else "never turns off")
+        logbook = f"Auto read every {num(cfg['auto_interval_seconds'])} s, {off}"
+        ritual = (f"BUY from {num(cfg['buy_min_div'])} div, chase from "
+                  f"{num(cfg['chase_min_div'])} div, Tribute OCR "
+                  f"{'on' if cfg['ritual_read_cost'] else 'off'}")
+        if cfg.get("league"):
+            ritual += f", {cfg['league']}"
+        return {"General": general, "Exchange": exchange, "Logbook": logbook,
+                "Ritual": ritual, "Hotkeys": self.hotkey_summary(hk),
+                "Files": "Edit grades, open data folder, reset position",
+                "Updates": self.update_summary()}
+
+    @staticmethod
+    def hotkey_summary(hk):
+        labels = [hotkey_label(k) for k in hk.values()]
+        nums = [int(m.group(1)) for m in (re.fullmatch(r"F(\d+)", x) for x in labels) if m]
+        if len(nums) == len(labels):
+            keys = f"F{min(nums)} to F{max(nums)}"
+        else:
+            seen = list(dict.fromkeys(labels))
+            keys = ", ".join(seen[:4]) + (" and more" if len(seen) > 4 else "")
+        return f"{keys}, {hotkey_label(hk['app_toggle'])} shows or hides"
+
+    def update_summary(self):
+        app, cfg = self.app, self.app.cfg
+        if app.updated_version:
+            state = f"{app.updated_version} installed, restart to use it"
+        elif app.update:
+            state = f"{app.update['version']} available"
+        elif cfg.get("check_updates", True):
+            state = "up to date"
+        else:
+            state = "checks off"
+        how = "installs automatically" if cfg.get("auto_update", True) else "you install them"
+        return f"{__version__}, {state}, {how}"
+
+    def refresh(self):
+        """Redraw the summaries. Runs after each change and every 2 s (updates can arrive)."""
+        if self.closing or not self.win.winfo_exists():
+            return
+        for topic, text in self.summaries().items():
+            if len(text) > SUMMARY_CHARS:
+                text = text[:SUMMARY_CHARS - 3].rstrip(" ,") + "..."
+            lbl = self.rows[topic]["summary"]
+            if lbl.cget("text") != text:
+                lbl.config(text=text)
+        if hasattr(self, "update_lbl") and not self.busy_update:
+            self.draw_update_state()
+        if getattr(self, "refresh_job", None):
+            self.win.after_cancel(self.refresh_job)
+        self.refresh_job = self.win.after(2000, self.refresh)
 
     def say(self, text, color=None):
-        if self.msg:
-            self.msg.config(text=text, fg=color or P["wait"])
+        """'Saved.' flashes in the header; anything else shows under the topics."""
+        if not self.msg:
+            return
+        if color == P["go"]:
+            self.tagline.config(text=text, fg=P["go"])
+            if self.saved_job:
+                self.win.after_cancel(self.saved_job)
+            self.saved_job = self.win.after(2500, self.show_tagline)
+            if self.msg.winfo_manager():
+                self.msg.pack_forget()
+                self.fit()
+            return
+        self.msg.config(text=text, fg=color or P["wait"])
+        if not self.msg.winfo_manager():
+            self.msg.pack(fill="x", padx=self.app.px(14), pady=(self.app.px(8), 0),
+                          before=self.foot)
+            self.fit()
 
-    def number(self, label, key, kind, lo, hi, after=None):
-        row = tk.Frame(self.body, bg=P["bg"])
-        row.pack(fill="x", pady=self.app.px(1))
-        tk.Label(row, text=label, bg=P["bg"], fg=P["text"], font=font(9)).pack(side="left")
-        var = tk.StringVar(value=str(self.app.cfg[key]))
-        e = tk.Entry(row, textvariable=var, width=8, bg=P["field"], fg=P["text"],
-                     insertbackground=P["text"], relief="flat", font=mono(9),
-                     highlightthickness=1, highlightbackground=P["line"], highlightcolor=P["accent"])
-        e.pack(side="right")
+    def changed(self):
+        self.say("Saved.", P["go"])
+        self.refresh()
+
+    # ---------------------------------------------------------- field rows
+
+    def field(self, label, helper):
+        """A row in the open topic: label and helper on the left. Returns the row."""
+        px = self.app.px
+        bg = P["panel"]
+        if self.panel.winfo_children():
+            tk.Frame(self.panel, bg=P["line"], height=1).pack(fill="x", padx=(px(11), 0))
+        row = tk.Frame(self.panel, bg=bg)
+        row.pack(fill="x", padx=(px(11), px(14)), pady=px(6))
+        left = tk.Frame(row, bg=bg)
+        left.pack(side="left", fill="x", expand=True)
+        tk.Label(left, text=label, bg=bg, fg=P["text"], font=font(9), anchor="w",
+                 justify="left").pack(fill="x")
+        if helper:
+            tk.Label(left, text=helper, bg=bg, fg=P["faint"], font=font(8), anchor="w",
+                     justify="left", wraplength=self.wrap).pack(fill="x")
+        row.left = left
+        return row
+
+    def entry(self, row, var, width, justify="right"):
+        e = tk.Entry(row, textvariable=var, width=width, bg=P["field"], fg=P["text"],
+                     insertbackground=P["text"], relief="flat", font=mono(9), justify=justify,
+                     highlightthickness=1, highlightbackground=P["line"],
+                     highlightcolor=P["accent"])
+        e.pack(side="right", ipady=self.app.px(2))
+        return e
+
+    def number(self, label, helper, key, kind, lo, hi, after=None):
+        row = self.field(label, helper)
+        var = tk.StringVar(value=num(self.app.cfg[key]))
+        e = self.entry(row, var, 8)
 
         def apply(_e=None):
             try:
@@ -161,8 +358,8 @@ class Settings:
                 if not lo <= val <= hi:
                     raise ValueError
             except ValueError:
-                self.say(f"{label}: enter a number from {lo} to {hi}.")
-                var.set(str(self.app.cfg[key]))
+                self.say(f"{label}: enter a number from {num(lo)} to {num(hi)}.")
+                var.set(num(self.app.cfg[key]))
                 return
             if val != self.app.cfg[key]:
                 self.app.cfg[key] = val
@@ -170,19 +367,14 @@ class Settings:
                 self.app.sig.clear()
                 if after:
                     after()
-                self.say("Saved.", P["go"])
+                self.changed()
         e.bind("<Return>", apply)
         e.bind("<FocusOut>", apply)
 
-    def text_field(self, label, key, after=None):
-        row = tk.Frame(self.body, bg=P["bg"])
-        row.pack(fill="x", pady=self.app.px(1))
-        tk.Label(row, text=label, bg=P["bg"], fg=P["text"], font=font(9)).pack(side="left")
+    def text_field(self, label, helper, key, after=None):
+        row = self.field(label, helper)
         var = tk.StringVar(value=str(self.app.cfg.get(key) or ""))
-        e = tk.Entry(row, textvariable=var, width=16, bg=P["field"], fg=P["text"],
-                     insertbackground=P["text"], relief="flat", font=mono(9),
-                     highlightthickness=1, highlightbackground=P["line"], highlightcolor=P["accent"])
-        e.pack(side="right")
+        e = self.entry(row, var, 14, justify="left")
 
         def apply(_e=None):
             val = var.get().strip()
@@ -191,48 +383,162 @@ class Settings:
                 self.app.save()
                 if after:
                     after()
-                self.say("Saved.", P["go"])
+                self.changed()
         e.bind("<Return>", apply)
         e.bind("<FocusOut>", apply)
 
-    def toggle(self, label, key, after=None):
-        var = tk.BooleanVar(value=bool(self.app.cfg[key]))
+    def toggle(self, label, helper, key, after=None):
+        """A check box on the right. Clicking anywhere on the row flips it."""
+        row = self.field(label, helper)
+        box = tk.Label(row, text="", width=2, font=font(8, "bold"), cursor="hand2",
+                       highlightthickness=1)
+        box.pack(side="right")
 
-        def apply():
-            self.app.cfg[key] = bool(var.get())
+        def paint():
+            on = bool(self.app.cfg[key])
+            box.config(text="\u2713" if on else "", bg=P["accent"] if on else P["field"],
+                       fg=P["ink"], highlightbackground=P["accent"] if on else P["faint"])
+
+        def flip(_e=None):
+            self.app.cfg[key] = not bool(self.app.cfg[key])
             self.app.save()
+            paint()
             if after:
                 after()
-            self.say("Saved.", P["go"])
-        tk.Checkbutton(self.body, text=label, variable=var, command=apply, bg=P["bg"], fg=P["text"],
-                       selectcolor=P["field"], activebackground=P["bg"], activeforeground=P["text"],
-                       font=font(9), anchor="w", highlightthickness=0, bd=0).pack(fill="x")
+            self.changed()
+        paint()
+        for wdg in [row, row.left, box] + list(row.left.winfo_children()):
+            wdg.bind("<Button-1>", flip)
+            wdg.config(cursor="hand2")
+
+    def button(self, parent, text, cmd, kind="plain", side="left"):
+        px = self.app.px
+        colors = {"plain": (P["bg"], P["text"], P["line"]),
+                  "primary": (P["accent"], P["ink"], P["accent"]),
+                  "danger": (P["bg"], P["bad"], P["line"])}
+        bg, fg, edge = colors[kind]
+        b = tk.Label(parent, text=text, bg=bg, fg=fg, font=font(9, "bold" if kind == "primary"
+                                                               else "normal"),
+                     padx=px(9), pady=px(3), cursor="hand2",
+                     highlightthickness=1, highlightbackground=edge)
+        b.pack(side=side, padx=(0, px(6)) if side == "left" else (px(6), 0))
+        b.bind("<Button-1>", lambda e: cmd())
+        return b
+
+    def note(self, text):
+        px = self.app.px
+        tk.Label(self.panel, text=text, bg=P["panel"], fg=P["faint"], font=font(8),
+                 justify="left", anchor="w", wraplength=self.width - px(40)).pack(
+            fill="x", padx=(px(11), px(14)), pady=(px(6), px(2)))
+
+    # ---------------------------------------------------------- topics
+
+    def build_general(self):
+        app = self.app
+        self.theme_choice()
+        self.number("Fold the flyout away after", "Seconds. 0 keeps it open.",
+                    "flyout_fold_seconds", int, 0, 600)
+        self.toggle("Open the flyout when a read key is pressed",
+                    "Shows the tool's full answer after each read.", "open_flyout_on_read")
+        self.toggle("Show the window when a read key is pressed",
+                    "Brings the dock back if it was hidden.", "show_on_read")
+        self.toggle("Start hidden",
+                    f"Show it with {hotkey_label(app.cfg['hotkeys']['app_toggle'])}.",
+                    "start_hidden")
+        self.toggle("Keep the window on top", "Stays above the game window.",
+                    "always_on_top", app.apply_window_settings)
+        self.number("Opacity", "0.3 to 1.0.", "opacity", float, 0.3, 1.0,
+                    app.apply_window_settings)
+        self.number("Monitor to read", "1 is the main one.", "monitor", int, 1, 16)
+        row = self.field("Close the app", "Stops the overlay and its keys.")
+        self.button(row, "Quit app", app.quit, kind="danger", side="right")
 
     def theme_choice(self):
         """Night or Paper colours. Switching rebuilds the window and this one."""
-        row = tk.Frame(self.body, bg=P["bg"])
-        row.pack(fill="x", pady=self.app.px(1))
-        tk.Label(row, text="Colours", bg=P["bg"], fg=P["text"], font=font(9)).pack(side="left")
+        row = self.field("Colours", "Night for dark scenes, Paper for bright rooms.")
         seg = tk.Frame(row, bg=P["faint"], padx=1, pady=1)
         seg.pack(side="right")
         for name in THEMES:
             on = name == current[0]
-            b = tk.Label(seg, text=name.capitalize(), bg=P["accent"] if on else P["bg"],
+            b = tk.Label(seg, text=name.capitalize(), bg=P["accent"] if on else P["field"],
                          fg=P["ink"] if on else P["text"], font=font(9, "bold" if on else "normal"),
-                         padx=self.app.px(10), cursor="hand2")
+                         padx=self.app.px(10), pady=self.app.px(1),
+                         cursor="arrow" if on else "hand2")
             b.pack(side="left")
             if not on:
                 b.bind("<Button-1>", lambda e, n=name: self.win.after(
                     10, lambda: self.app.apply_theme(n)))
 
-    def button(self, parent, text, cmd):
-        b = tk.Label(parent, text=text, bg=P["panel"], fg=P["text"], font=font(9),
-                     padx=self.app.px(8), pady=self.app.px(3), cursor="hand2",
-                     highlightthickness=1, highlightbackground=P["line"])
-        b.pack(side="left", padx=(0, self.app.px(6)))
-        b.bind("<Button-1>", lambda e: cmd())
+    def build_exchange(self):
+        self.number("Rates stay fresh for", "Seconds before a rate you read expires.",
+                    "max_age_seconds", int, 10, 3600)
+        self.number("Highlight loops at or above", "Margin in percent.",
+                    "alert_margin_pct", float, -100, 1000)
+        self.text_field("Start runs with", "Blank uses the start of the route.",
+                        "plan_start", after=lambda: self.app.sig.clear())
+        self.toggle("Sound when a loop clears the highlight", "A short beep.", "alert_sound")
 
-    # updates ------------------------------------------------------
+    def build_logbook(self):
+        self.number("Auto read every", "Seconds between reads while auto read is on.",
+                    "auto_interval_seconds", float, 0.5, 60)
+        self.number("Turn auto read off after", "Idle minutes. 0 never turns it off.",
+                    "auto_off_minutes", float, 0, 600)
+
+    def build_ritual(self):
+        self.number("Mark favours as BUY from", "Divine. Favours worth at least this.",
+                    "buy_min_div", float, 0, 100000)
+        self.number("Count favours as chase from", "Divine. Used for the chase odds.",
+                    "chase_min_div", float, 1, 100000)
+        self.toggle("Read the Tribute cost", "OCR on the favour tooltip.", "ritual_read_cost")
+        self.text_field("League for prices", "Blank uses the current league.",
+                        "league", after=self.app.prices.refresh_async)
+
+    def build_hotkeys(self):
+        self.note("Click a key, then press the new one. Esc cancels. Exchange and Logbook "
+                  "can share keys: a shared key acts on the view on screen. Keys also reach "
+                  "the game, so pick ones the game does not use.")
+        px = self.app.px
+        for action, label in HOTKEY_LABELS.items():
+            row = tk.Frame(self.panel, bg=P["panel"])
+            row.pack(fill="x", padx=(px(11), px(14)), pady=px(2))
+            tk.Label(row, text=label, bg=P["panel"], fg=P["text"], font=font(9)).pack(side="left")
+            b = tk.Label(row, text=hotkey_label(self.app.cfg["hotkeys"][action]),
+                         bg=P["field"], fg=P["text"], font=mono(9), width=12, cursor="hand2",
+                         highlightthickness=1, highlightbackground=P["line"])
+            b.pack(side="right")
+            b.bind("<Button-1>", lambda e, a=action: self.rebind(a))
+            self.key_buttons[action] = b
+        tk.Frame(self.panel, bg=P["panel"], height=px(6)).pack()
+
+    def build_files(self):
+        px = self.app.px
+        row = tk.Frame(self.panel, bg=P["panel"])
+        row.pack(fill="x", padx=(px(11), px(14)), pady=(px(8), px(2)))
+        self.button(row, "Open data folder", lambda: open_path(DATA_DIR))
+        self.button(row, "Edit grades", lambda: open_path(RUMOURS_PATH))
+        self.button(row, "Reset position", self.reset_position)
+        self.note("Edit grades opens rumours.json. " + GRADE_SOURCE +
+                  " Your changes in rumours.json override them. Reset position moves the "
+                  "dock back to the top left corner.")
+        tk.Frame(self.panel, bg=P["panel"], height=px(4)).pack()
+
+    def build_updates(self):
+        row = self.field("", "")
+        row.left.winfo_children()[0].destroy()
+        self.update_lbl = tk.Label(row.left, text="", bg=P["panel"], fg=P["text"], font=font(9),
+                                   anchor="w", justify="left", wraplength=self.wrap)
+        self.update_lbl.pack(fill="x")
+        self.update_btns = tk.Frame(row, bg=P["panel"])
+        self.update_btns.pack(side="right")
+        self.busy_update = False
+        self.update_state = None
+        self.draw_update_state()
+        self.toggle("Check for updates", "At startup and every 6 hours.", "check_updates")
+        self.toggle("Install updates automatically",
+                    "Installs in the background. Restart to use the new version.",
+                    "auto_update")
+
+    # ---------------------------------------------------------- updates
 
     def update_text(self):
         up = self.app.update
@@ -244,15 +550,26 @@ class Settings:
             return f"Version {__version__}. Version {up['version']} is available."
         return f"Version {__version__}."
 
+    def draw_update_state(self):
+        """Status text and button from the app's update state, redrawn when it changes."""
+        state = (self.app.updated_version, bool(self.app.update))
+        if state == self.update_state:
+            return
+        self.update_state = state
+        self.update_lbl.config(text=self.update_text())
+        self.draw_update_buttons()
+
     def draw_update_buttons(self, installed=False):
         clear(self.update_btns)
         installed = installed or bool(self.app.updated_version)
         if installed:
-            self.button(self.update_btns, "Restart now", self.restart)
+            self.button(self.update_btns, "Restart now", self.restart, kind="primary",
+                        side="right")
         elif self.app.update:
-            self.button(self.update_btns, "Update now", self.do_update)
+            self.button(self.update_btns, "Update now", self.do_update, kind="primary",
+                        side="right")
         else:
-            self.button(self.update_btns, "Check now", self.check_now)
+            self.button(self.update_btns, "Check now", self.check_now, side="right")
 
     def background(self, work, done):
         def run():
@@ -265,15 +582,17 @@ class Settings:
 
     def check_now(self):
         from .. import updater
+        self.busy_update = True
         self.update_lbl.config(text="Checking...")
+        clear(self.update_btns)
 
         def done(release, err):
+            self.busy_update = False
             if not self.win.winfo_exists():
                 return
             if err:
                 self.update_lbl.config(text=f"Could not check: {err}")
-                return
-            if updater.is_newer(release):
+            elif updater.is_newer(release):
                 self.app.events.put(("update", release))
                 self.app.update = release
                 self.update_lbl.config(text=self.update_text())
@@ -282,16 +601,20 @@ class Settings:
                                             f"here and was rolled back, so it is skipped.")
             else:
                 self.update_lbl.config(text=f"Version {__version__}. You have the latest.")
+            self.update_state = (self.app.updated_version, bool(self.app.update))
             self.draw_update_buttons()
+            self.refresh()
         self.background(updater.latest_release, done)
 
     def do_update(self):
         from .. import updater
         release = self.app.update
+        self.busy_update = True
         self.update_lbl.config(text=f"Downloading {release['version']}...")
         clear(self.update_btns)
 
         def done(msg, err):
+            self.busy_update = False
             if not self.win.winfo_exists():
                 return
             if err:
@@ -300,6 +623,7 @@ class Settings:
                 return
             self.update_lbl.config(text=msg)
             self.draw_update_buttons(installed=True)
+            self.busy_update = True          # keep this message until the restart
         self.background(lambda: updater.install(release), done)
 
     def restart(self):
@@ -309,6 +633,10 @@ class Settings:
         self.app.root.geometry("+40+40")
         self.app.cfg["window_x"], self.app.cfg["window_y"] = 40, 40
         self.app.save()
+        self.app.place()
+        self.say("Position reset.", P["go"])
+
+    # ---------------------------------------------------------- hotkeys
 
     def rebind(self, action):
         if self.app.rebinding:
@@ -379,6 +707,7 @@ class Settings:
                         app.save()
                         app.sig.clear()
                         self.say(f"{HOTKEY_LABELS[action]} is now {hotkey_label(new)}.", P["go"])
+                        self.refresh()
                 if self.win.winfo_exists():
                     btn.config(text=hotkey_label(hk[action]), fg=P["text"])
             except tk.TclError:
@@ -400,4 +729,3 @@ class Settings:
                 pass
         self.win.focus_set()      # commit a field that is still being edited
         self.win.after(50, self.win.destroy)
-

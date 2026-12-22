@@ -57,10 +57,10 @@ class PriceView(View):
 
     def status(self, now):
         if self.armed(now):
-            return f"CLOSES IN {int(self.armed_until - now)} S", P["wait"]
+            return f"closes in {int(self.armed_until - now)} s", P["wait"]
         if self.result and now < self.result["until"]:
-            return f"CLOSES IN {int(self.result['until'] - now)} S", P["faint"]
-        return "DONE", P["faint"]
+            return f"closes in {int(self.result['until'] - now)} s", P["faint"]
+        return "done", P["faint"]
 
     # -------------------------------------------------------- flyout
 
@@ -68,20 +68,27 @@ class PriceView(View):
         bg = P["bg"]
         r = self.result if self.result and now < self.result["until"] else None
         if not r:
-            self.hero_message(fly, ("pc-armed",), "\u2022", P["wait"],
-                              "Hover an item and press Ctrl+C",
-                              "The next item you copy is priced from poe.ninja.")
+            if self.rebuild("hero", ("pc-armed",)):
+                clear(fly.hero)
+                tk.Label(fly.hero, text="Hover an item and press Ctrl+C", bg=bg, fg=P["text"],
+                         font=font(11, "bold"), anchor="w").pack(fill="x", pady=(self.px(4), 0))
+                tk.Label(fly.hero, text="The next item you copy is priced from poe.ninja.",
+                         bg=bg, fg=P["dim"], font=font(9), anchor="w", justify="left",
+                         wraplength=fly.wrap).pack(fill="x", pady=(0, self.px(4)))
         elif self.rebuild("hero", ("pc", tuple(sorted(r.items())))):
             clear(fly.hero)
+            priced = r["state"] == "go"
             tk.Label(fly.hero, text=r["head"], bg=bg, fg=P.get(r["tone"], P["text"]),
-                     font=font(24, "bold"), padx=self.px(4)).pack(side="left", pady=self.px(4))
+                     font=font(26 if priced else 18, "bold"),
+                     padx=self.px(2)).pack(side="left", pady=(self.px(2), self.px(4)))
             col = tk.Frame(fly.hero, bg=bg)
-            col.pack(side="left", fill="x", expand=True, pady=self.px(4), padx=(self.px(8), 0))
-            wrap = fly.wrap - self.px(140)
+            col.pack(side="left", fill="x", expand=True, padx=(self.px(10), 0))
+            wrap = fly.wrap - self.px(150)
             tk.Label(col, text=r["name"], bg=bg, fg=P["text"], font=font(10, "bold"),
                      anchor="w", justify="left", wraplength=wrap).pack(fill="x")
             if r["detail"]:
-                tk.Label(col, text=r["detail"], bg=bg, fg=P["dim"], font=font(9), anchor="w",
+                detail = r["detail"].rstrip(".") if priced else r["detail"]
+                tk.Label(col, text=detail, bg=bg, fg=P["dim"], font=font(9), anchor="w",
                          justify="left", wraplength=wrap).pack(fill="x")
         if self.rebuild("sub", ("pc-sub",)):
             clear(fly.sub)

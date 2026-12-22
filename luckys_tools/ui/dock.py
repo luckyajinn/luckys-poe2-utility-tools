@@ -4,6 +4,9 @@ Each tile shows its tool's one-word answer (view.tile(now)), the key that
 reads it, and a thick coloured edge: green go, amber wait, red failed, grey
 nothing yet. Clicking a tile opens that tool's flyout; dragging moves the
 window. The bottom row holds the show/hide key and the Settings gear.
+
+While a flyout is open, the active tile takes the flyout's background and a
+small bridge fills the gap between them, so the tile reads as the flyout's tab.
 """
 
 import tkinter as tk
@@ -116,6 +119,12 @@ class Dock:
         util.pack(side="bottom", fill="x")
         for view in app.views.values():
             self.tiles[view.key] = Tile(self, view)
+        # Fills the gap between the active tile and the flyout. It sits in the
+        # dock's parent, the only widget that spans both.
+        self.bridge = tk.Frame(parent, bg=P["bg"], cursor="hand2")
+        bind_drag(app, self.bridge, lambda: app.tile_click(app.active))
+        self.join_pending = False
+        self.bridge_at = None
 
     def draw(self, now):
         app = self.app
@@ -132,6 +141,56 @@ class Dock:
         self.toggle.config(text=hotkey_label(app.cfg["hotkeys"]["app_toggle"]))
         notice = bool(app.updated_version or app.update or app.whats_new)
         self.gear.config(fg=P["accent"] if notice else P["faint"])
+        self.join()
+        if not self.join_pending:          # again once this draw has been laid out
+            self.join_pending = True
+            self.frame.after_idle(self.join_later)
+
+    def join_later(self):
+        self.join_pending = False
+        try:
+            self.join()
+        except tk.TclError:
+            pass
+
+    def join(self):
+        """Connect the active tile to the open flyout where they sit side by side."""
+        app = self.app
+        flyout = getattr(app, "flyout", None)
+        tile = self.tiles.get(app.active)
+        fly = flyout.frame if flyout else None
+        if not (app.fly_open and tile and fly and fly.winfo_manager()
+                and tile.frame.winfo_manager()):
+            self.unjoin()
+            return
+        fx, fy, fw, fh = fly.winfo_x(), fly.winfo_y(), fly.winfo_width(), fly.winfo_height()
+        dx, dw = self.frame.winfo_x(), self.width
+        # tile top and bottom measured from the flyout's top, kept inside its border
+        ty = self.frame.winfo_y() + tile.frame.winfo_y() - fy
+        top, bottom = max(ty, 1), min(ty + tile.frame.winfo_height(), fh - 1)
+        if bottom - top < app.px(8):
+            self.unjoin()
+            return
+        if app.flipped:                     # flyout on the left of the dock
+            x, gap, edge_x = fx + fw, dx - (fx + fw), fw - 1
+        else:
+            x, gap, edge_x = dx + dw, fx - (dx + dw), 0
+        at = (x, fy + top, gap, bottom - top) if gap > 0 else None
+        if at != self.bridge_at:
+            self.bridge_at = at
+            if at:
+                self.bridge.place(x=at[0], y=at[1], width=at[2], height=at[3])
+            else:
+                self.bridge.place_forget()
+        flyout.open_edge(edge_x, top, bottom - top)
+
+    def unjoin(self):
+        if self.bridge_at:
+            self.bridge_at = None
+            self.bridge.place_forget()
+        flyout = getattr(self.app, "flyout", None)
+        if flyout:
+            flyout.open_edge(None)
 
     def repack(self):
         """Keep tiles in view order (Exchange, Logbook, Ritual, Price)."""

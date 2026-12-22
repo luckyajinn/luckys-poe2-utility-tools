@@ -106,7 +106,7 @@ class App:
     # ------------------------------------------------------------ building
 
     def window_bg(self):
-        return theme.TRANSPARENT if is_windows() else P["bg"]
+        return theme.TRANSPARENT if is_windows() else "#000000"   # outside dock and flyout
 
     def build_ui(self):
         bg = self.window_bg()

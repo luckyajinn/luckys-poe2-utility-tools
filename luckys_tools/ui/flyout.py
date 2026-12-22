@@ -68,6 +68,21 @@ class Flyout:
         self.details.pack(side="right")
         self.details.bind("<Button-1>", lambda e: app.toggle_expand())
         self.anchor = self.body
+        # Covers the flyout's border beside the active dock tile (see Dock.join).
+        self.notch = tk.Frame(self.frame, bg=bg)
+        self.notch_at = None
+
+    def open_edge(self, x, y=0, height=0):
+        """Open the border at x from y down for height pixels; None closes it."""
+        at = None if x is None else (x, y, height)
+        if at == self.notch_at:
+            return
+        self.notch_at = at
+        if at is None:
+            self.notch.place_forget()
+        else:
+            # place() counts from inside the 1 px padding that draws the border
+            self.notch.place(x=x - 1, y=y - 1, width=1, height=height)
 
     # -------------------------------------------------------- drawing
 

@@ -50,17 +50,30 @@ fullscreen game can come out black.
 
 ## The window
 
-- **F6 shows or hides the window**, like the overlay key in Exiled Exchange.
-  The X in the top bar also hides it. Pressing any read key brings it back.
-  Quit from Settings, **Quit app**. Settings can also start it hidden.
+- **The dock** is a strip of three tiles, one per tool: Exchange, Logbook and
+  Ritual. Each tile shows that tool's answer in a word or a number, so you can
+  read all three at a glance. A fourth tile appears while a price check is
+  showing. The coloured edge of a tile is the verdict: green go, amber wait,
+  red failed, grey nothing read yet.
+- **A tool's key opens its flyout**, the panel beside the dock with the full
+  answer. Clicking a tile does the same; clicking it again folds it. The
+  flyout folds away by itself after a few seconds (set how long in Settings,
+  0 keeps it open).
+- **Details** at the bottom of the flyout shows more: the full tables, other
+  loops, session numbers. **Less** goes back.
+- **F6 hides everything** and shows it again, like the overlay key in Exiled
+  Exchange. Pressing a read key also brings it back. Settings can start it
+  hidden.
+- **The gear** under the tiles opens Settings. It turns green when an update
+  is ready. Quit from Settings, General, **Quit app**.
+- **Drag a tile to move the dock.** It remembers where you left it. Near the
+  right edge of the screen the flyout opens on the left instead.
+- **Night and Paper colours**: Night for dark scenes, Paper for bright rooms.
+  Switch in Settings, General.
 - It never takes keyboard focus from the game and stays out of Alt+Tab.
-- Drag it by the top bar. It remembers where you left it.
-- `Exchange` and `Logbook` switch views. Pressing a tool's hotkey also
-  switches to it.
-- The arrow expands the window to show the full tables. The gear opens
-  Settings. The X closes the app.
-- The coloured word in the top bar tells you what just happened: `READ 0:04`,
-  `NO READ`, `NEW BOOK`, `SEEN BEFORE`, `NO PANEL`, `LOADING OCR`.
+- The coloured word at the top right of the flyout tells you what just
+  happened, for example `Read 0:04 ago`, `No read`, `NEW BOOK`, `SEEN BEFORE`,
+  `NO PANEL` or `LOADING OCR`.
 
 ## All keys
 
