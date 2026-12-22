@@ -26,22 +26,24 @@ Not affiliated with or endorsed by Grinding Gear Games. Use at your own risk.
 
 ## Install
 
-1. Install Python 3.12 or newer from python.org. Tick "Add python.exe to PATH".
-2. Download this repository (Code, Download ZIP) and unzip it anywhere.
-3. Double-click `install.bat`. No admin rights needed. It:
-   - copies the app to `%LOCALAPPDATA%\Programs\LuckysPOE2UtilityTools`,
-   - installs the Python packages it needs,
-   - adds a Start menu entry, a desktop shortcut and an uninstaller,
-   - asks whether to start it when you sign in to Windows,
-   - starts it.
+1. Download **LuckysPOE2UtilityTools-Setup.exe** from the
+   [latest release](https://github.com/luckyajinn/luckys-poe2-utility-tools/releases/latest).
+2. Run it. It installs for your Windows user only, with no admin prompt. You
+   can tick a desktop shortcut and starting with Windows.
 
-After that, open it from the Start menu or the desktop. You can delete the
-folder you downloaded. The app updates itself, so you only run the installer
-once. To remove it, use "Uninstall Lucky's POE2 Utility Tools" in the Start
-menu; it asks whether to keep your settings and logbook log.
+That is all: the installer carries its own Python and every package, so you
+do not need to install anything else. The app then updates itself. To remove
+it, use Windows Settings, Apps, "Lucky's POE2 Utility Tools"; your settings
+and logs in the `data` folder are kept.
 
-`run_debug.bat` in the install folder starts it with a console that shows
-errors, if something goes wrong.
+Windows may show a SmartScreen warning because the installer is new and not
+code-signed. Click "More info", then "Run anyway".
+
+**Already have Python?** You can instead download the source (Code, Download
+ZIP) and run `install.bat`, which installs the same app using your Python.
+
+`run_debug.bat` in the install folder starts the app with a console that
+shows errors, if something goes wrong.
 
 Play in **windowed** or **borderless windowed** mode. A screenshot of a
 fullscreen game can come out black.

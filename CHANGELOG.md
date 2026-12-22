@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.3.0
+- Windows installer (Setup.exe) with its own Python: no Python install needed,
+  no admin prompt, uninstall from Windows Settings. Each new version is
+  published as a GitHub release.
+
 ## 1.2.2
 - Settings scrolls when it is taller than the screen (high Windows scaling).
 - First start shows a welcome note with the main keys.
