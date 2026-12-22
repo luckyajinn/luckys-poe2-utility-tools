@@ -1,4 +1,8 @@
-"""Sample data for --demo, so you can see the window without the game."""
+"""Sample data for --demo, so you can see the window without the game.
+
+Flags: --expanded --logbook --ritual --chase --partial --error --seen --auto
+--settings --price --paper --folded --welcome
+"""
 
 import time
 
@@ -44,10 +48,22 @@ def fill(app, argv):
     lb.set_auto("--auto" in argv)
     if "--ritual" in argv:
         fill_ritual(app, now, chase="--chase" in argv)
+    if "--logbook" in argv:
+        app.show("lb")
+    if "--price" in argv:
+        app.price.show(now, "31.5 div", "Omen of Light x3", "10.5 div each")
+        app.set_active("pc")
+    if "--paper" in argv:
+        app.apply_theme("paper")
+    # Demo shows the flyout and keeps it open, so screenshots are steady.
+    # --folded shows the dock alone.
+    if "--folded" not in argv:
+        app.hold_open = True
+        app.open_flyout()
+    if "--welcome" in argv:
+        app.welcome()
     if "--settings" in argv:
         app.root.after(300, app.open_settings)
-    if "--logbook" in argv:
-        app.view = "lb"
 
 
 def item_text(cls, rarity, name, base=None, stack=None):
@@ -90,4 +106,4 @@ def fill_ritual(app, now, chase=False):
         item = rt.add_text(t, now)
         if item:
             item["cost"] = c
-    app.view = "rt"
+    app.show("rt")

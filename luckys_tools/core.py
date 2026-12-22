@@ -24,6 +24,9 @@ DEFAULT_CONFIG = {
     "expanded": False,
     "start_hidden": False,
     "show_on_read": True,
+    "theme": "night",            # "night" or "paper"
+    "flyout_fold_seconds": 8,    # fold the flyout after this long; 0 keeps it open
+    "open_flyout_on_read": True, # a read key opens that tool's flyout
     "window_x": 40,
     "window_y": 40,
     # exchange

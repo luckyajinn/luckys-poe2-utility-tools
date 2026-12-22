@@ -1,0 +1,829 @@
+"""App: the single overlay window and everything that drives it.
+
+Owns hotkeys, read workers, the event queue, the 200 ms tick loop, updates,
+the price check and the welcome note. The window is one borderless Tk root
+holding the dock and, when open, the flyout beside it; the window grows and
+shrinks with its content. Nothing here sends input to the game.
+"""
+
+import queue
+import threading
+import time
+import tkinter as tk
+from collections import deque
+
+from .. import __version__
+from ..core import (DATA_DIR, capture, clipboard_seq, cursor_pos, hotkey_label, is_windows,
+                    ocr_boxes, resolve_hotkey, save_config)
+from ..exchange import ExchangeState, RateHistory, parse_exchange, region_from_boxes
+from ..logbook import LogbookState, parse_panel
+from ..ritual import Prices, RitualState, cost_from_boxes, parse_item_text
+from . import theme
+from .dock import Dock
+from .flyout import Flyout
+from .theme import P
+from .views import ExchangeView, LogbookView, PriceView, RitualView
+from .widgets import div_text, set_icon
+
+TOOLS = ("cx", "lb", "rt")
+
+
+class App:
+    def __init__(self, cfg, rumours, demo=False):
+        self.cfg = cfg
+        self.demo = demo
+        self.cx = ExchangeState(cfg, None if demo else RateHistory())
+        self.lb = LogbookState(cfg, rumours)
+        self.prices = Prices(cfg)
+        self.rt = RitualState(cfg, self.prices)
+        self.last_clip_poll = 0.0
+        self.clip_seq = None
+        self.pc_clip = None
+        self.last_price_try = 0.0
+        self.events = queue.Queue()
+        self.busy = None              # "cx" or "lb" while a read runs
+        self.busy_action = None
+        self.closed = False
+        self.jobs = deque()           # reads waiting their turn: (action, image or None)
+        self.last_auto = 0.0
+        self.view = "cx"              # last tool used: shared keys act on it
+        self.active = "cx"            # what the flyout shows (a tool, or "pc")
+        self.fly_open = False
+        self.fold_at = 0.0
+        self.hold_open = False        # demo: never fold
+        self.flipped = False          # flyout drawn left of the dock (dock near the right edge)
+        self.flash_until = 0.0
+        self.flash_view = None
+        self.alert_until = 0.0
+        self.alert_view = None
+        self.hotkeys = None
+        self.rebinding = False
+        self.settings_win = None
+        self.sig = {}                 # last drawn structure per flyout area
+        self.live = []                # callables that refresh time-based widgets
+        self.loops = []
+        self.banner_text, self.banner_tone, self.banner_until = "", "text", 0.0
+        self.update = None            # newer release, if one was found
+        self.updated_version = None   # installed in the background, needs a restart
+        self._drag = None
+        self.drag_moved = False
+
+        self.views = {"cx": ExchangeView(self), "lb": LogbookView(self),
+                      "rt": RitualView(self), "pc": PriceView(self)}
+        self.price = self.views["pc"]
+
+        self.root = tk.Tk()
+        self.root.title("Lucky's POE2 Utility Tools")
+        set_icon(self.root)
+        self.root.report_callback_exception = self.report_error
+        self.scale = max(1.0, self.root.winfo_fpixels("1i") / 96.0)
+        theme.set_theme(cfg.get("theme", "night"))
+        self.apply_window_settings()
+        self.root.overrideredirect(True)
+        self.hidden = False
+        self.build_ui()
+        self.place()
+        self.root.after(50, self.no_activate)
+        if cfg.get("start_hidden") and not demo:
+            self.root.after(60, self.hide)
+
+        seen = cfg.get("seen_version") or ""
+        self.whats_new = bool(seen) and seen != __version__ and not demo
+        if not seen and not demo:          # first start: show the main keys
+            self.root.after(500, self.welcome)
+        if seen != __version__ and not demo:
+            cfg["seen_version"] = __version__
+            self.save()
+        self.started = time.time()
+        if not demo:
+            self.start_hotkeys()
+            threading.Thread(target=self.preload_ocr, daemon=True).start()
+            self.root.after(30000, self.confirm_update)
+            if cfg.get("check_updates", True):
+                threading.Thread(target=self.check_updates, daemon=True).start()
+        self.root.after(100, self.tick)
+
+    # ------------------------------------------------------------ building
+
+    def window_bg(self):
+        return theme.TRANSPARENT if is_windows() else P["bg"]
+
+    def build_ui(self):
+        bg = self.window_bg()
+        self.root.configure(bg=bg)
+        self.outer = tk.Frame(self.root, bg=bg)
+        self.outer.pack(fill="both", expand=True)
+        self.dock = Dock(self, self.outer)
+        self.flyout = Flyout(self, self.outer)
+        self.dock.frame.pack(side="left", anchor="n")
+        self.dock_w = self.dock.width
+        self.gap = self.px(2)
+        self.fly_w = self.flyout.width + 2 + self.gap
+
+    def apply_theme(self, name):
+        """Switch palettes and rebuild the window (and Settings, if open)."""
+        self.cfg["theme"] = theme.set_theme(name)
+        self.save()
+        reopen = bool(self.settings_win and self.settings_win.winfo_exists())
+        if reopen:
+            self.settings_win.destroy()
+            self.settings_win = None
+        self.outer.destroy()
+        self.sig.clear()
+        self.live = []
+        self.build_ui()
+        self.place()
+        self.draw(time.time())
+        if reopen:
+            self.root.after(20, self.open_settings)
+
+    # ------------------------------------------------------------ helpers
+
+    def px(self, n):
+        return int(n * self.scale)
+
+    def report_error(self, exc, val, tb):
+        import traceback
+        text = "".join(traceback.format_exception(exc, val, tb))
+        try:
+            DATA_DIR.mkdir(parents=True, exist_ok=True)
+            with (DATA_DIR / "error.log").open("a", encoding="utf-8") as f:
+                f.write(time.strftime("%Y-%m-%d %H:%M:%S ") + text + "\n")
+        except OSError:
+            pass
+        self.set_error(f"Internal error, see data/error.log: {val}")
+
+    def set_error(self, msg):
+        {"cx": self.cx, "lb": self.lb, "rt": self.rt}.get(self.view, self.cx).error = msg
+
+    def apply_window_settings(self):
+        self.root.attributes("-topmost", bool(self.cfg["always_on_top"]))
+        try:
+            self.root.attributes("-alpha", float(self.cfg["opacity"]))
+        except tk.TclError:
+            pass
+        if is_windows():
+            try:
+                self.root.attributes("-transparentcolor", theme.TRANSPARENT)
+            except tk.TclError:
+                pass
+
+    def is_flashing(self, key, now):
+        return (key == self.flash_view and now < self.flash_until) or \
+            (key == self.alert_view and now < self.alert_until and int(now * 5) % 2 == 0)
+
+    def flash(self, key, now, seconds=0.3):
+        self.flash_view, self.flash_until = key, now + seconds
+        self.touch(key, now)
+
+    # ------------------------------------------------------------ show and hide
+
+    def no_activate(self):
+        """Windows: never take keyboard focus from the game, and stay out of Alt+Tab."""
+        if not is_windows():
+            return
+        try:
+            import ctypes
+            user32 = ctypes.windll.user32
+            self.root.update_idletasks()
+            hwnd = user32.GetParent(self.root.winfo_id()) or self.root.winfo_id()
+            GWL_EXSTYLE, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW = -20, 0x08000000, 0x00000080
+            style = user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
+            user32.SetWindowLongW(hwnd, GWL_EXSTYLE, style | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW)
+        except Exception:
+            pass
+
+    def hide(self):
+        self.root.withdraw()
+        self.hidden = True
+
+    def unhide(self):
+        if self.hidden:
+            self.root.deiconify()
+            self.place()
+            self.apply_window_settings()
+            self.no_activate()
+            self.hidden = False
+
+    def toggle_window(self):
+        if self.hidden:
+            self.unhide()
+        else:
+            self.hide()
+
+    # ------------------------------------------------------------ dock and flyout
+
+    def screen_right(self, x, y):
+        """Right edge of the work area of the monitor the dock is on."""
+        if is_windows():
+            try:
+                import ctypes
+                from ctypes import wintypes
+
+                class MONITORINFO(ctypes.Structure):
+                    _fields_ = [("cbSize", wintypes.DWORD), ("rcMonitor", wintypes.RECT),
+                                ("rcWork", wintypes.RECT), ("dwFlags", wintypes.DWORD)]
+                user32 = ctypes.windll.user32
+                mon = user32.MonitorFromPoint(wintypes.POINT(x + 1, y + 1), 2)
+                info = MONITORINFO()
+                info.cbSize = ctypes.sizeof(info)
+                if user32.GetMonitorInfoW(mon, ctypes.byref(info)):
+                    return info.rcWork.right
+            except Exception:
+                pass
+        return self.root.winfo_screenwidth()
+
+    def place(self):
+        """Put the dock at its saved spot, with the flyout on whichever side fits."""
+        x, y = int(self.cfg["window_x"]), int(self.cfg["window_y"])
+        flip = self.fly_open and x + self.dock_w + self.fly_w > self.screen_right(x, y)
+        fly = self.flyout.frame
+        if self.fly_open:
+            if flip != self.flipped or not fly.winfo_manager():
+                fly.pack_forget()
+                if flip:
+                    fly.pack(side="left", anchor="n", padx=(0, self.gap), before=self.dock.frame)
+                else:
+                    fly.pack(side="left", anchor="n", padx=(self.gap, 0))
+        elif fly.winfo_manager():
+            fly.pack_forget()
+        self.flipped = flip
+        self.root.geometry(f"+{x - self.fly_w if flip else x}+{y}")
+
+    def fold_seconds(self):
+        try:
+            return max(0.0, float(self.cfg.get("flyout_fold_seconds", 8)))
+        except (TypeError, ValueError):
+            return 8.0
+
+    def touch(self, key=None, now=None):
+        """Restart the fold timer when the open flyout gets news."""
+        if self.fly_open and (key is None or key == self.active):
+            self.fold_at = (now or time.time()) + self.fold_seconds()
+
+    def set_active(self, key):
+        if key != self.active:
+            self.active = key
+            self.sig.clear()
+            self.live = []
+
+    def open_flyout(self, key=None):
+        if key:
+            self.set_active(key)
+        was_open = self.fly_open
+        self.fly_open = True
+        self.touch()
+        if not was_open:
+            self.sig.clear()
+            self.live = []
+            self.place()
+
+    def fold(self):
+        if self.fly_open:
+            self.fly_open = False
+            self.live = []
+            self.place()
+
+    def tile_click(self, key):
+        if self.fly_open and self.active == key:
+            self.fold()
+            return
+        if key in TOOLS:
+            self.show(key)
+        self.open_flyout(key)
+
+    def maybe_fold(self, now):
+        if self.active == "pc" and not self.price.visible(now):
+            self.set_active(self.view)
+            self.fold()
+        secs = self.fold_seconds()
+        if not self.fly_open or self.hold_open or secs <= 0 or now < self.fold_at:
+            return
+        busy = self.busy == self.active and self.busy_action != "lb_auto_read"
+        if busy or now < self.banner_until or self.pointer_inside() or self.price.armed(now):
+            self.fold_at = now + 1.0         # look again in a second
+            return
+        self.fold()
+
+    def pointer_inside(self):
+        try:
+            x, y = self.root.winfo_pointerxy()
+            rx, ry = self.root.winfo_rootx(), self.root.winfo_rooty()
+            return rx <= x < rx + self.root.winfo_width() and ry <= y < ry + self.root.winfo_height()
+        except tk.TclError:
+            return False
+
+    def notice_click(self):
+        if self.whats_new and not (self.update or self.updated_version):
+            import webbrowser
+            from ..updater import REPO
+            webbrowser.open(f"https://github.com/{REPO}/blob/main/CHANGELOG.md")
+            self.whats_new = False
+            return
+        if self.updated_version:
+            self.restart_app()
+        elif self.update:
+            self.open_settings()
+
+    footer_click = notice_click
+
+    # ------------------------------------------------------------ window moves
+
+    def drag_start(self, e):
+        self._drag = (e.x_root - self.root.winfo_x(), e.y_root - self.root.winfo_y(),
+                      e.x_root, e.y_root)
+        self.drag_moved = False
+
+    def drag_move(self, e):
+        if not self._drag:
+            return
+        dx, dy, sx, sy = self._drag
+        if not self.drag_moved and abs(e.x_root - sx) + abs(e.y_root - sy) < self.px(4):
+            return                        # a click, not a drag (yet)
+        self.drag_moved = True
+        self.root.geometry(f"+{e.x_root - dx}+{e.y_root - dy}")
+
+    def drag_end(self, _e=None):
+        """Saves the new spot. Returns True if the window moved (so it was no click)."""
+        self._drag = None
+        if not self.drag_moved:
+            return False
+        self.drag_moved = False
+        self.cfg["window_x"] = self.root.winfo_x() + (self.fly_w if self.flipped else 0)
+        self.cfg["window_y"] = self.root.winfo_y()
+        self.save()
+        self.place()
+        return True
+
+    def show(self, view):
+        """Make a tool the current one (shared keys act on it)."""
+        self.view = view
+        self.set_active(view)
+
+    def toggle_expand(self):
+        self.cfg["expanded"] = not self.cfg["expanded"]
+        self.sig.clear()
+        self.live = []
+        self.touch()
+        self.save()
+
+    def save(self):
+        if not self.demo:
+            try:
+                save_config(self.cfg)
+            except OSError as exc:       # file locked or read-only: keep going
+                self.set_error(f"Could not save settings: {exc}")
+
+    def confirm_update(self):
+        from .. import updater
+        try:
+            updater.confirm_update()
+        except Exception:
+            pass
+
+    def quit(self):
+        if not self.demo:
+            self.confirm_update()
+            self.rt.finish_screen()
+            self.rt.save_stats()
+        self.save()
+        self.closed = True
+        self.root.destroy()
+
+    # ------------------------------------------------------------ hotkeys
+
+    def start_hotkeys(self):
+        self.stop_hotkeys()
+        try:
+            from pynput import keyboard
+        except Exception as exc:
+            self.cx.error = f"Hotkeys unavailable: {exc}"
+            return
+        hk = self.cfg["hotkeys"]
+        mapping = {}
+        for key in {k.lower() for k in hk.values()}:
+            mapping[key] = lambda k=key: self.on_key(k)
+        try:
+            self.hotkeys = keyboard.GlobalHotKeys(mapping)
+            self.hotkeys.daemon = True
+            self.hotkeys.start()
+        except Exception as exc:
+            self.cx.error = f"Hotkey setup failed: {exc}"
+
+    def on_key(self, key):
+        """Runs on the hotkey thread. A logbook read grabs the screen right away,
+        so you can move the book while the previous read is still processing."""
+        action = resolve_hotkey(self.cfg["hotkeys"], key, self.view)
+        if not action or self.rebinding:
+            return
+        if action != "lb_read":
+            self.events.put(action)
+            return
+
+        def grab():
+            try:
+                img = capture(int(self.cfg["monitor"]))[0]
+            except Exception as exc:
+                img = exc
+            self.events.put(("shot", action, img))
+        threading.Thread(target=grab, daemon=True).start()
+
+    def stop_hotkeys(self):
+        if self.hotkeys:
+            try:
+                self.hotkeys.stop()
+            except Exception:
+                pass
+            self.hotkeys = None
+
+    # ------------------------------------------------------------ reads
+
+    def preload_ocr(self):
+        try:
+            import numpy as np
+            ocr_boxes(np.zeros((32, 32, 3), dtype=np.uint8))
+        except Exception as exc:
+            self.events.put(("cx_error", f"OCR failed to load: {exc}"))
+
+    def check_updates(self):
+        """Check at startup and every 6 hours. With auto update on, install the
+        new version in the background; it takes effect on the next restart."""
+        from .. import updater
+        while True:
+            try:
+                release = updater.latest_release()
+            except Exception:
+                release = None         # offline or rate limited: try again later
+            if updater.is_newer(release):
+                if self.cfg.get("auto_update", True):
+                    try:
+                        updater.install(release)
+                        self.events.put(("updated", release["version"]))
+                        return
+                    except Exception as exc:
+                        release = dict(release, error=str(exc))
+                self.events.put(("update", release))
+                return
+            time.sleep(6 * 3600)
+
+    def restart_app(self):
+        from .. import updater
+        self.save()
+        self.rt.finish_screen()
+        self.rt.save_stats()
+        updater.restart()
+        self.closed = True
+        self.root.destroy()
+
+    def start_read(self, action, img=None):
+        if self.busy:
+            if action == "lb_auto_read":
+                return
+            if img is None and any(a == action for a, _ in self.jobs):
+                return                 # already waiting
+            if len(self.jobs) < 10:
+                self.jobs.append((action, img))
+            return
+        self.busy = "cx" if action.startswith("cx") else "lb"
+        self.busy_action = action
+        threading.Thread(target=self.worker, args=(action, img), daemon=True).start()
+
+    def worker(self, action, img=None):
+        try:
+            if action == "cx_calibrate":
+                img, area = capture(int(self.cfg["monitor"]))
+                region = region_from_boxes(ocr_boxes(img), area["left"], area["top"])
+                if not region:
+                    raise ValueError("Exchange window not found. Open it, then recalibrate.")
+                self.events.put(("cx_region", region))
+            elif action == "cx_read":
+                self.events.put(("cx_pair",) + self.read_exchange())
+            else:
+                if isinstance(img, Exception):
+                    raise img
+                if img is None:
+                    img, _ = capture(int(self.cfg["monitor"]))
+                panel = parse_panel(ocr_boxes(img))
+                self.events.put(("lb_panel", panel, action == "lb_read"))
+        except ValueError as exc:
+            kind = "cx_error" if action.startswith("cx") else "lb_none"
+            self.events.put((kind, str(exc), action == "lb_read"))
+        except Exception as exc:     # shown in the window, never crashes the app
+            kind = "cx_error" if action.startswith("cx") else "lb_none"
+            self.events.put((kind, f"Read failed: {exc}", True))
+        finally:
+            self.events.put(("done",))
+
+    def read_exchange(self):
+        region = self.cfg.get("region")
+        img, area = capture(int(self.cfg["monitor"]), region)
+        boxes = ocr_boxes(img)
+        try:
+            pair = parse_exchange(boxes)
+        except ValueError:
+            if not region:
+                raise
+            # The window moved or the region is off: try the whole screen.
+            img, area = capture(int(self.cfg["monitor"]))
+            boxes = ocr_boxes(img)
+            pair = parse_exchange(boxes)
+            region = None
+        new_region = None if region else region_from_boxes(boxes, area["left"], area["top"])
+        return pair, new_region
+
+    # ------------------------------------------------------------ main loop
+
+    def tick(self):
+        """Runs every 200 ms. An error is logged and shown; the loop never stops."""
+        if self.closed:
+            return
+        try:
+            self.tick_once()
+        except Exception:
+            import sys
+            self.report_error(*sys.exc_info())
+        if not self.closed:
+            try:
+                self.root.after(200, self.tick)
+            except tk.TclError:
+                pass
+
+    def tick_once(self):
+        now = time.time()
+        while not self.events.empty():
+            self.handle(self.events.get(), now)
+            if self.closed:
+                return
+
+        if self.lb.auto_expired(now):
+            self.lb.set_auto(False)
+            self.lb.error = "Auto read turned off after no panel was seen for a while."
+        if self.lb.auto and not self.busy and not self.demo and \
+                now - self.last_auto >= float(self.cfg["auto_interval_seconds"]):
+            self.last_auto = now
+            self.start_read("lb_auto_read")
+
+        self.poll_price_check(now)
+        self.poll_ritual(now)
+        self.loops = self.cx.loops(now)
+        if self.cx.new_alerts(self.loops):
+            self.alert_until, self.alert_view = now + 1.6, "cx"
+            if self.cfg["alert_sound"]:
+                self.beep()
+        self.maybe_fold(now)
+        self.draw(now)
+
+    def read_key_pressed(self, view):
+        """A read key was pressed: show the window and, if wanted, the tool's flyout."""
+        if self.cfg.get("show_on_read", True):
+            self.unhide()
+        if view in TOOLS:
+            self.show(view)
+        if self.cfg.get("open_flyout_on_read", True):
+            self.open_flyout(view)
+
+    def handle(self, ev, now):
+        if isinstance(ev, str):                       # a hotkey
+            if self.rebinding:
+                return
+            if ev == "app_toggle":
+                self.toggle_window()
+                return
+            if ev == "pc_check":
+                self.read_key_pressed("pc")
+                self.start_price_check(now)
+                return
+            self.read_key_pressed(ev[:2])
+            if ev == "rt_screen":
+                self.rt.new_screen(now)
+                # an item copied before the key does not count
+                self.clip_seq = clipboard_seq()
+                try:
+                    self.rt.last_clip = self.root.clipboard_get()
+                except tk.TclError:
+                    pass
+                self.flash("rt", now)
+            elif ev == "rt_map":
+                self.rt.next_map(now)
+                self.flash("rt", now)
+            elif ev == "cx_clear":
+                self.cx.clear()
+            elif ev == "lb_reset":
+                self.lb.reset()
+            elif ev == "lb_auto":
+                self.lb.set_auto(not self.lb.auto)
+                self.lb.error = None
+            else:
+                self.start_read(ev)
+            return
+        kind = ev[0]
+        if kind == "call":                            # work handed over by a thread
+            ev[1]()
+            return
+        if kind == "shot":                            # logbook read with its screenshot
+            if not self.rebinding:
+                self.read_key_pressed("lb")
+                self.start_read(ev[1], ev[2])
+            return
+        if kind == "rt_cost":
+            self.rt.set_cost(ev[1], ev[2])
+            self.sig.pop("hero", None)
+            self.sig.pop("more", None)
+            return
+        if kind == "updated":
+            self.updated_version = ev[1]
+            idle = (not self.busy and self.cx.last is None and self.lb.last is None
+                    and not self.cx.edges and not self.lb.auto and not self.rt.items
+                    and not self.rt.armed(now))
+            if idle and now - self.started < 60:
+                self.restart_app()     # nothing in use yet: restart straight away
+            return
+        if kind == "update":
+            self.update = ev[1]
+            return
+        if kind == "done":
+            self.busy = None
+            if self.jobs:
+                action, img = self.jobs.popleft()
+                self.start_read(action, img)
+        elif kind == "cx_pair":
+            pair, region = ev[1], ev[2]
+            if region:
+                self.cfg["region"] = region
+                self.save()
+            self.cx.add(pair, now)
+            self.flash("cx", now)
+        elif kind == "cx_region":
+            self.cfg["region"] = ev[1]
+            self.save()
+            self.cx.error = None
+            self.flash("cx", now)
+        elif kind == "cx_error":
+            self.cx.error = ev[1]
+            self.touch("cx", now)
+        elif kind == "lb_panel":
+            result = self.lb.handle(ev[1], ev[2], now)
+            if result:
+                self.show("lb")
+                if self.cfg.get("open_flyout_on_read", True):
+                    self.open_flyout("lb")
+                self.flash("lb", now)
+        elif kind == "lb_none":
+            self.lb.no_panel(ev[1], ev[2])
+            self.touch("lb", now)
+
+    # ------------------------------------------------------------ ritual
+
+    def poll_ritual(self, now):
+        # prices: on first use, then hourly; retry a failure after 5 minutes
+        wanted = self.view == "rt" or self.rt.armed(now)
+        if wanted and not self.demo and self.prices.stale(now) and not self.prices.busy \
+                and now - self.last_price_try > 300:
+            self.last_price_try = now
+            self.prices.refresh_async()
+        stamp = self.prices.data and self.prices.data["time"]
+        if stamp != getattr(self, "price_stamp", None):
+            self.price_stamp = stamp
+            self.rt.reprice()
+        if not self.rt.armed(now) or now - self.last_clip_poll < 0.3:
+            return
+        self.last_clip_poll = now
+        seq = clipboard_seq()
+        if seq is not None:
+            if seq == self.clip_seq:
+                return                 # nothing copied since the last look
+            self.clip_seq = seq
+        try:
+            text = self.root.clipboard_get()
+        except tk.TclError:
+            return
+        item = self.rt.add_text(text, now, fresh_copy=seq is not None)
+        if not item:
+            return
+        self.read_key_pressed("rt")
+        self.flash("rt", now)
+        if item["tag"] == "CHASE":
+            self.alert_until, self.alert_view = now + 3.0, "rt"
+            self.beep()
+        if self.cfg.get("ritual_read_cost", True) and not item.get("cost") and not self.demo:
+            pos = cursor_pos()
+            if pos:
+                threading.Thread(target=self.read_cost, args=(item, pos), daemon=True).start()
+
+    # ------------------------------------------------------------ banner and price check
+
+    def say_banner(self, text, tone="text", seconds=20):
+        """A note at the top of the flyout. tone is a palette key."""
+        self.banner_text, self.banner_tone = text, tone
+        self.banner_until = time.time() + seconds
+
+    def welcome(self):
+        hk = self.cfg["hotkeys"]
+        k = lambda a: hotkey_label(hk[a])
+        self.say_banner(f"Welcome. Each tile is one tool. {k('app_toggle')} shows or hides "
+                        f"this window. {k('cx_read')} reads a Currency Exchange pair, "
+                        f"{k('lb_read')} a logbook, {k('rt_screen')} starts a Ritual screen, "
+                        f"{k('pc_check')} price checks your next Ctrl+C. The gear opens "
+                        f"Settings.", "accent", 90)
+        self.open_flyout()
+
+    def start_price_check(self, now):
+        self.price.start(now, 30)
+        self.clip_seq = clipboard_seq()
+        try:
+            self.pc_clip = self.root.clipboard_get()
+        except tk.TclError:
+            self.pc_clip = None
+        if self.prices.stale(now) and not self.prices.busy and not self.demo:
+            self.last_price_try = now
+            self.prices.refresh_async()
+
+    def poll_price_check(self, now):
+        if not self.price.armed(now):
+            return
+        seq = clipboard_seq()
+        if seq is not None and seq == self.clip_seq:
+            return
+        try:
+            text = self.root.clipboard_get()
+        except tk.TclError:
+            return
+        if seq is None and text == self.pc_clip:
+            return
+        self.clip_seq, self.pc_clip = seq, text
+        info = parse_item_text(text)
+        if not info:
+            return
+        self.price.stop()
+        self.rt.last_clip = text              # the Ritual reader skips this copy
+        name = info["name"] + (f" x{info['stack']}" if info["stack"] > 1 else "")
+        if not self.prices.data:
+            self.price.show(now, "loading", name, "Prices are still loading, try again "
+                            "in a moment.", tone="wait", state="wait")
+        else:
+            value = self.prices.value(info["name"], info["stack"])
+            if value is None:
+                why = ("Rare items are not priced." if info["rarity"] == "Rare"
+                       else "No poe.ninja price.")
+                self.price.show(now, "no price", name, why, tone="dim", state="off")
+            else:
+                each = (f"{div_text(value / info['stack'], short=True)} each"
+                        if info["stack"] > 1 else div_text(value))
+                self.price.show(now, div_text(value, short=True), name, each,
+                                tone="gS" if value >= 100 else "go")
+        if self.active == "pc":
+            self.touch("pc", now)
+        self.flash("pc", now)
+
+    def read_cost(self, item, pos):
+        """OCR the tooltip around the mouse for a Tribute cost."""
+        try:
+            half = int(600 * self.scale)
+            region = {"left": max(0, pos[0] - half), "top": max(0, pos[1] - half),
+                      "width": 2 * half, "height": 2 * half}
+            img, _ = capture(int(self.cfg["monitor"]), region)
+            cost = cost_from_boxes(ocr_boxes(img))
+            if cost:
+                self.events.put(("rt_cost", item, cost))
+        except Exception:
+            pass
+
+    def beep(self):
+        try:
+            import winsound
+            winsound.Beep(880, 160)
+            winsound.Beep(1320, 160)
+        except Exception:
+            self.root.bell()
+
+    # ------------------------------------------------------------ drawing
+
+    def draw(self, now):
+        self.dock.draw(now)
+        if self.fly_open:
+            self.flyout.draw(now)
+
+    def rebuild(self, area, sig):
+        """True when an area's structure changed and it must be redrawn."""
+        if self.sig.get(area) == sig:
+            return False
+        self.sig[area] = sig
+        self.live = [fn for fn in self.live if getattr(fn, "area", None) != area]
+        return True
+
+    def add_live(self, area, fn):
+        fn.area = area
+        self.live.append(fn)
+
+    # ------------------------------------------------------------ settings
+
+    def open_settings(self):
+        if self.settings_win and self.settings_win.winfo_exists():
+            self.settings_win.lift()
+            return
+        from .settings import Settings
+        Settings(self)
+
+    def run(self):
+        self.root.mainloop()
+        self.stop_hotkeys()
