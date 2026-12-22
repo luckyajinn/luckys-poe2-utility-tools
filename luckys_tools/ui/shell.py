@@ -28,6 +28,38 @@ from .widgets import div_text, set_icon
 TOOLS = ("cx", "lb", "rt")
 
 
+def exclude_from_capture(window, on=True):
+    """Windows 10 2004+: leave this window out of screenshots (ours included), so
+    the overlay never covers or adds text to what the OCR reads."""
+    if not is_windows():
+        return
+    try:
+        import ctypes
+        user32 = ctypes.windll.user32
+        window.update_idletasks()
+        hwnd = user32.GetParent(window.winfo_id()) or window.winfo_id()
+        WDA_NONE, WDA_EXCLUDEFROMCAPTURE = 0x0, 0x11
+        user32.SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE if on else WDA_NONE)
+    except Exception:
+        pass
+
+
+def save_debug(name, img, boxes, result):
+    """Keep the last manual read (half-size image and OCR text) in data/debug."""
+    try:
+        from PIL import Image
+        folder = DATA_DIR / "debug"
+        folder.mkdir(parents=True, exist_ok=True)
+        im = Image.fromarray(img)
+        im.thumbnail((im.width // 2, im.height // 2))
+        im.save(folder / f"{name}_last.jpg", quality=80)
+        lines = [time.strftime("%Y-%m-%d %H:%M:%S"), result, ""]
+        lines += [f"{int(b['xc'])},{int(b['yc'])}  {b['text']}" for b in boxes]
+        (folder / f"{name}_last.txt").write_text("\n".join(lines), encoding="utf-8")
+    except Exception:
+        pass
+
+
 class App:
     def __init__(self, cfg, rumours, demo=False):
         self.cfg = cfg
@@ -197,6 +229,7 @@ class App:
             user32.SetWindowLongW(hwnd, GWL_EXSTYLE, style | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW)
         except Exception:
             pass
+        exclude_from_capture(self.root, bool(self.cfg.get("hide_from_capture", True)))
 
     def hide(self):
         self.root.withdraw()
@@ -501,8 +534,10 @@ class App:
         try:
             if action == "cx_calibrate":
                 img, area = capture(int(self.cfg["monitor"]))
-                region = region_from_boxes(ocr_boxes(img), area["left"], area["top"])
+                boxes = ocr_boxes(img)
+                region = region_from_boxes(boxes, area["left"], area["top"])
                 if not region:
+                    save_debug("exchange", img, boxes, "recalibrate: window not found")
                     raise ValueError("Exchange window not found. Open it, then recalibrate.")
                 self.events.put(("cx_region", region))
             elif action == "cx_read":
@@ -512,7 +547,15 @@ class App:
                     raise img
                 if img is None:
                     img, _ = capture(int(self.cfg["monitor"]))
-                panel = parse_panel(ocr_boxes(img))
+                boxes = ocr_boxes(img)
+                try:
+                    panel = parse_panel(boxes)
+                except ValueError as exc:
+                    if action == "lb_read":
+                        save_debug("logbook", img, boxes, f"no panel: {exc}")
+                    raise
+                if action == "lb_read":
+                    save_debug("logbook", img, boxes, f"read: {panel['rumours']}")
                 self.events.put(("lb_panel", panel, action == "lb_read"))
         except ValueError as exc:
             kind = "cx_error" if action.startswith("cx") else "lb_none"
@@ -523,19 +566,53 @@ class App:
         finally:
             self.events.put(("done",))
 
+    def test_capture(self):
+        """Settings, Files: save exactly what the readers see, then open it."""
+        def work():
+            from PIL import Image
+            import mss
+            img, area = capture(int(self.cfg["monitor"]))
+            folder = DATA_DIR / "debug"
+            folder.mkdir(parents=True, exist_ok=True)
+            path = folder / "capture_test.png"
+            Image.fromarray(img).save(path)
+            with mss.mss() as sct:
+                mons = sct.monitors
+            info = [f"monitor setting: {self.cfg['monitor']}", f"captured area: {area}",
+                    f"image size: {img.shape[1]} x {img.shape[0]}",
+                    f"mean brightness: {float(img.mean()):.1f} (near 0 means a black capture)",
+                    "monitors seen (0 is all of them together):"]
+            info += [f"  {i}: {m}" for i, m in enumerate(mons)]
+            (folder / "capture_test.txt").write_text("\n".join(info), encoding="utf-8")
+            return path
+
+        def run():
+            try:
+                path = work()
+                from .widgets import open_path
+                self.events.put(("call", lambda: open_path(path)))
+            except Exception as exc:
+                self.events.put(("call", lambda exc=exc: self.set_error(f"Capture test failed: {exc}")))
+        threading.Thread(target=run, daemon=True).start()
+
     def read_exchange(self):
         region = self.cfg.get("region")
         img, area = capture(int(self.cfg["monitor"]), region)
         boxes = ocr_boxes(img)
         try:
             pair = parse_exchange(boxes)
-        except ValueError:
+        except ValueError as exc:
             if not region:
+                save_debug("exchange", img, boxes, f"no read: {exc}")
                 raise
             # The window moved or the region is off: try the whole screen.
             img, area = capture(int(self.cfg["monitor"]))
             boxes = ocr_boxes(img)
-            pair = parse_exchange(boxes)
+            try:
+                pair = parse_exchange(boxes)
+            except ValueError as exc2:
+                save_debug("exchange", img, boxes, f"no read: {exc2}")
+                raise
             region = None
         new_region = None if region else region_from_boxes(boxes, area["left"], area["top"])
         return pair, new_region

@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.3.1
+- Fixed: reads looked at the wrong screen on PCs where Windows' main display
+  is not the first monitor in the list. "Monitor to read" is now automatic by
+  default: it reads the monitor the game is on, else Windows' main display.
+- The overlay is left out of its own screenshots, so it never covers or adds
+  text to a read (Windows 10 2004 and later). Turn this off in Settings,
+  General if you want it to show in OBS or recordings.
+- Settings, Files: "Test capture" saves and opens exactly what the readers
+  see. A failed Exchange or Logbook read is saved to data\debug.
+
 ## 1.3.0
 - New look: a small dock of three tiles shows each tool's answer at a glance.
   A tool's key opens its panel beside the dock, which folds away after a few

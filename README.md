@@ -46,7 +46,9 @@ ZIP) and run `install.bat`, which installs the same app using your Python.
 shows errors, if something goes wrong.
 
 Play in **windowed** or **borderless windowed** mode. A screenshot of a
-fullscreen game can come out black.
+fullscreen game can come out black. With several monitors the app reads the
+one the game is on; if reads fail, use Settings, Files, **Test capture** to
+see exactly what it captured.
 
 ## The window
 

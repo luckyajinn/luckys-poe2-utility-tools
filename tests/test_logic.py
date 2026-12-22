@@ -314,9 +314,37 @@ class CoreTests(unittest.TestCase):
             path.write_text(json.dumps({"monitor": 2, "hotkeys": {"cx_read": "<f9>"}}))
             with mock.patch.object(core, "CONFIG_PATH", path):
                 c = core.load_config()
-            self.assertEqual(c["monitor"], 2)
+            self.assertEqual(c["monitor"], 2)          # a deliberate choice stays
             self.assertEqual(c["hotkeys"]["cx_read"], "<f9>")
             self.assertEqual(c["hotkeys"]["rt_screen"], "<f7>")
+
+
+class MonitorTests(unittest.TestCase):
+    # Windows' main display is entry 2 here, as on the reporter's PC
+    MONS = [{"left": -1920, "top": 0, "width": 4480, "height": 1440},
+            {"left": -1920, "top": 0, "width": 1920, "height": 1080},
+            {"left": 0, "top": 0, "width": 2560, "height": 1440}]
+
+    def test_automatic_uses_game_window(self):
+        m = core.pick_monitor(self.MONS, 0, center=(-900, 500))
+        self.assertEqual(m["left"], -1920)
+
+    def test_automatic_falls_back_to_main_display(self):
+        self.assertEqual(core.pick_monitor(self.MONS, 0)["width"], 2560)
+
+    def test_explicit_monitor_is_kept(self):
+        self.assertEqual(core.pick_monitor(self.MONS, 1)["width"], 1920)
+
+    def test_old_default_moves_to_automatic_once(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "config.json"
+            path.write_text(json.dumps({"monitor": 1}))
+            with mock.patch.object(core, "CONFIG_PATH", path):
+                self.assertEqual(core.load_config()["monitor"], 0)
+                c = json.loads(path.read_text())
+                c["monitor"] = 1                       # chosen on purpose later
+                path.write_text(json.dumps(c))
+                self.assertEqual(core.load_config()["monitor"], 1)
 
 
 class ConfigTests(unittest.TestCase):
@@ -328,7 +356,7 @@ class ConfigTests(unittest.TestCase):
             with mock.patch.object(core, "CONFIG_PATH", path):
                 c = core.load_config()
             self.assertEqual(c["window_x"], 40)
-            self.assertEqual(c["monitor"], 1)
+            self.assertEqual(c["monitor"], 0)
             self.assertEqual(c["opacity"], 1)
             self.assertEqual(c["region"], {"left": 5})
             self.assertEqual(c["hotkeys"]["cx_read"], "<f1>")

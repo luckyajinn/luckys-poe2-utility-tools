@@ -18,11 +18,13 @@ OLD_LB_DIR = APP_DIR.parent / "poe2-logbook-watch"
 
 DEFAULT_CONFIG = {
     # general
-    "monitor": 1,
+    "monitor": 0,                # 0 = automatic: the game's monitor, else the main one
+    "monitor_auto_migrated": False,
     "always_on_top": True,
     "opacity": 0.95,
     "expanded": False,
     "start_hidden": False,
+    "hide_from_capture": True,   # keep the overlay out of its own screenshots
     "show_on_read": True,
     "theme": "night",            # "night" or "paper"
     "flyout_fold_seconds": 8,    # fold the flyout after this long; 0 keeps it open
@@ -130,6 +132,12 @@ def load_config():
             cfg[k] = v
     cfg["hotkeys"].update({k: v for k, v in hotkeys.items()
                            if k in cfg["hotkeys"] and isinstance(v, str) and v})
+    if not cfg.get("monitor_auto_migrated"):
+        # 1 was the old default and meant "first monitor in the list", which is
+        # not always Windows' main display. Move it to automatic once.
+        if cfg.get("monitor") == 1:
+            cfg["monitor"] = 0
+        cfg["monitor_auto_migrated"] = True
     save_json(CONFIG_PATH, cfg)
     return cfg
 
@@ -187,13 +195,54 @@ def dpi_aware():
         pass
 
 
-def capture(monitor=1, region=None):
+GAME_TITLES = ("Path of Exile 2", "Path of Exile")
+
+
+def game_window_center():
+    """Centre of the Path of Exile 2 window on Windows, or None."""
+    try:
+        import ctypes
+        from ctypes import wintypes
+        user32 = ctypes.windll.user32
+        for title in GAME_TITLES:
+            hwnd = user32.FindWindowW(None, title)
+            if hwnd:
+                r = wintypes.RECT()
+                if user32.GetWindowRect(hwnd, ctypes.byref(r)):
+                    return (r.left + r.right) // 2, (r.top + r.bottom) // 2
+    except Exception:
+        pass
+    return None
+
+
+def pick_monitor(mons, monitor, center=None):
+    """The mss monitor to read. 0 means automatic.
+
+    mss lists monitors in its own order, so entry 1 is not always Windows' main
+    display. Automatic picks the monitor the game window is on, else the main
+    display (the one at 0,0 of the virtual screen), else the first one.
+    """
+    screens = mons[1:] or mons
+    if 0 < monitor < len(mons):
+        return mons[monitor]
+    if center:
+        x, y = center
+        for m in screens:
+            if m["left"] <= x < m["left"] + m["width"] and m["top"] <= y < m["top"] + m["height"]:
+                return m
+    for m in screens:
+        if m["left"] == 0 and m["top"] == 0:
+            return m
+    return screens[0]
+
+
+def capture(monitor=0, region=None):
     """Screenshot a monitor or a region. Returns (RGB array, area dict)."""
     import mss
     import numpy as np
     with mss.mss() as sct:
         mons = sct.monitors
-        mon = mons[monitor] if 0 < monitor < len(mons) else mons[1]
+        mon = pick_monitor(mons, monitor, None if region or monitor else game_window_center())
         area = region or {"left": mon["left"], "top": mon["top"],
                           "width": mon["width"], "height": mon["height"]}
         shot = sct.grab(area)

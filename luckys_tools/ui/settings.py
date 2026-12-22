@@ -238,7 +238,8 @@ class Settings:
         hk = cfg["hotkeys"]
         on_top = "on top" if cfg["always_on_top"] else "not on top"
         general = (f"{current[0].capitalize()} colours, {on_top}, "
-                   f"{round(float(cfg['opacity']) * 100)}% opacity, monitor {cfg['monitor']}")
+                   f"{round(float(cfg['opacity']) * 100)}% opacity, "
+                   f"{'game monitor' if not cfg['monitor'] else 'monitor ' + str(cfg['monitor'])}")
         start = f"start with {cfg['plan_start']}" if cfg.get("plan_start") else "start of route"
         exchange = (f"Fresh {num(cfg['max_age_seconds'])} s, highlight at "
                     f"{num(cfg['alert_margin_pct'])}%, {start}")
@@ -448,9 +449,13 @@ class Settings:
                     "start_hidden")
         self.toggle("Keep the window on top", "Stays above the game window.",
                     "always_on_top", app.apply_window_settings)
+        self.toggle("Hide this window from screenshots",
+                    "Keeps it out of its own reads. Turn off to show it in OBS or recordings.",
+                    "hide_from_capture", app.no_activate)
         self.number("Opacity", "0.3 to 1.0.", "opacity", float, 0.3, 1.0,
                     app.apply_window_settings)
-        self.number("Monitor to read", "1 is the main one.", "monitor", int, 1, 16)
+        self.number("Monitor to read", "0 is automatic: the monitor the game is on.",
+                    "monitor", int, 0, 16)
         row = self.field("Close the app", "Stops the overlay and its keys.")
         self.button(row, "Quit app", app.quit, kind="danger", side="right")
 
@@ -518,6 +523,9 @@ class Settings:
         self.button(row, "Open data folder", lambda: open_path(DATA_DIR))
         self.button(row, "Edit grades", lambda: open_path(RUMOURS_PATH))
         self.button(row, "Reset position", self.reset_position)
+        row = self.field("Test screen capture",
+                         "Saves and opens exactly what the readers see. Send it if reads fail.")
+        self.button(row, "Test capture", app.test_capture, side="right")
         self.note("Edit grades opens rumours.json. " + GRADE_SOURCE +
                   " Your changes in rumours.json override them. Reset position moves the "
                   "dock back to the top left corner.")
