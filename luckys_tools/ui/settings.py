@@ -83,6 +83,7 @@ class Settings:
         self.msg = None
         self.listener = None
         self.closing = False
+        app.settings_obj = self   # lets a theme switch cancel a pending rebind
         self.key_buttons = {}
         self.rows = {}          # topic -> dict of row widgets
         self.panels = {}        # topic -> frame with its fields
@@ -609,11 +610,18 @@ class Settings:
     def do_update(self):
         from .. import updater
         release = self.app.update
+        if self.app.installing:
+            self.update_lbl.config(text="An update is already being installed.")
+            return
+        self.app.installing = True
         self.busy_update = True
         self.update_lbl.config(text=f"Downloading {release['version']}...")
         clear(self.update_btns)
 
         def done(msg, err):
+            self.app.installing = False
+            if not err:
+                self.app.updated_version = release["version"]
             self.busy_update = False
             if not self.win.winfo_exists():
                 return
@@ -719,13 +727,16 @@ class Settings:
 
         threading.Thread(target=listen, daemon=True).start()
 
-    def close(self):
-        # A rebind still waiting for a key is cancelled, not given the next key.
+    def cancel_rebind(self):
+        """A rebind still waiting for a key is cancelled, not given the next key."""
         self.closing = True
         if self.listener:
             try:
                 self.listener.stop()
             except Exception:
                 pass
+
+    def close(self):
+        self.cancel_rebind()
         self.win.focus_set()      # commit a field that is still being edited
         self.win.after(50, self.win.destroy)

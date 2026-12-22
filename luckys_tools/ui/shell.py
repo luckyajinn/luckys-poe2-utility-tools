@@ -43,6 +43,8 @@ class App:
         self.events = queue.Queue()
         self.busy = None              # "cx" or "lb" while a read runs
         self.busy_action = None
+        self.installing = False       # one update install at a time
+        self.settings_obj = None
         self.closed = False
         self.jobs = deque()           # reads waiting their turn: (action, image or None)
         self.last_auto = 0.0
@@ -126,6 +128,9 @@ class App:
         self.save()
         reopen = bool(self.settings_win and self.settings_win.winfo_exists())
         if reopen:
+            obj = getattr(self, "settings_obj", None)
+            if obj:
+                obj.cancel_rebind()
             self.settings_win.destroy()
             self.settings_win = None
         self.outer.destroy()
@@ -299,7 +304,8 @@ class App:
         secs = self.fold_seconds()
         if not self.fly_open or self.hold_open or secs <= 0 or now < self.fold_at:
             return
-        busy = self.busy == self.active and self.busy_action != "lb_auto_read"
+        busy = (self.busy == self.active and self.busy_action != "lb_auto_read") \
+            or any(action[:2] == self.active for action, _ in self.jobs)
         if busy or now < self.banner_until or self.pointer_inside() or self.price.armed(now):
             self.fold_at = now + 1.0         # look again in a second
             return
@@ -455,13 +461,16 @@ class App:
             except Exception:
                 release = None         # offline or rate limited: try again later
             if updater.is_newer(release):
-                if self.cfg.get("auto_update", True):
+                if self.cfg.get("auto_update", True) and not self.installing:
+                    self.installing = True       # Settings' Update now waits for this
                     try:
                         updater.install(release)
                         self.events.put(("updated", release["version"]))
                         return
                     except Exception as exc:
                         release = dict(release, error=str(exc))
+                    finally:
+                        self.installing = False
                 self.events.put(("update", release))
                 return
             time.sleep(6 * 3600)

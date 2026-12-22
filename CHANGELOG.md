@@ -1,6 +1,12 @@
 # Changelog
 
 ## 1.3.0
+- New look: a small dock of three tiles shows each tool's answer at a glance.
+  A tool's key opens its panel beside the dock, which folds away after a few
+  seconds. Night and Paper colours.
+- Settings shows one row per topic with its current values; one topic opens
+  at a time.
+- Price check has its own panel and tile.
 - Windows installer (Setup.exe) with its own Python: no Python install needed,
   no admin prompt, uninstall from Windows Settings. Each new version is
   published as a GitHub release.
