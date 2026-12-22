@@ -23,7 +23,8 @@ REPO = "luckyajinn/luckys-poe2-utility-tools"
 BRANCH = "main"
 API = f"https://api.github.com/repos/{REPO}/contents/luckys_tools/__init__.py?ref={BRANCH}"
 RELEASES_PAGE = f"https://github.com/{REPO}"
-KEEP = {"data", ".git", "luckys_tools.prev", "luckys_tools.bad"}   # never touched by an update
+KEEP = {"data", ".git", "luckys_tools.prev", "luckys_tools.bad", "python",
+        "unins000.exe", "unins000.dat"}   # never touched by an update
 PENDING = DATA_DIR / "update_pending.json"     # removed once the new version runs fine
 SKIP = DATA_DIR / "skip_version.txt"           # a version that was rolled back
 

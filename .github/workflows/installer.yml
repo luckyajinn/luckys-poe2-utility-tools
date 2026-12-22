@@ -1,0 +1,58 @@
+name: installer
+
+on:
+  push:
+    branches: [main, dev]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      # actions/checkout cannot fetch SHA-256 repositories yet; a plain clone can.
+      - name: Check out
+        shell: bash
+        run: git clone --depth 1 --branch "${{ github.ref_name }}" "https://github.com/${{ github.repository }}" .
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build Setup.exe
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File installer\build.ps1
+      - name: Install it silently and check it runs
+        shell: pwsh
+        run: |
+          $dir = "$env:RUNNER_TEMP\lt"
+          Start-Process dist\LuckysPOE2UtilityTools-Setup.exe -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/DIR=$dir" -Wait
+          if (-not (Test-Path "$dir\python\pythonw.exe")) { throw "install failed" }
+          Push-Location $dir
+          & .\python\python.exe -c "import tkinter, mss, pynput, numpy, rapidocr_onnxruntime; tkinter.Tk().destroy(); print('bundled python ok')"
+          if ($LASTEXITCODE -ne 0) { throw "bundled python check failed" }
+          & .\python\python.exe -m luckys_tools --test-logbook "$env:GITHUB_WORKSPACE\docs\samples\logbook_map.png"
+          if ($LASTEXITCODE -ne 0) { throw "OCR check failed" }
+          & .\python\python.exe -m pip --version
+          Pop-Location
+          Start-Process "$dir\unins000.exe" -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES" -Wait
+          if (Test-Path "$dir\luckys_tools") { throw "uninstall left the program behind" }
+          Write-Host "install, run and uninstall ok"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: setup-${{ github.ref_name }}
+          path: dist/LuckysPOE2UtilityTools-Setup.exe
+      - name: Publish a release for a new version (main only)
+        if: github.ref_name == 'main'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ver=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' luckys_tools/__init__.py)
+          if gh release view "v$ver" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            echo "Release v$ver already exists"; exit 0
+          fi
+          notes=$(awk -v v="## $ver" '$0==v{f=1;next} /^## /{f=0} f' CHANGELOG.md)
+          sha=$(git rev-parse HEAD)
+          gh release create "v$ver" dist/LuckysPOE2UtilityTools-Setup.exe \
+            --repo "${{ github.repository }}" --target "$sha" \
+            --title "Lucky's POE2 Utility Tools $ver" --notes "${notes:-Version $ver}"
