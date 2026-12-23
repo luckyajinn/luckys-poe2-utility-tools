@@ -6,6 +6,7 @@ and tiers that share one icon (II, III) are told apart by counting the
 numeral's strokes. Logic only: nothing here sends input to the game.
 """
 
+import json
 import re
 import time
 import urllib.parse
@@ -61,6 +62,14 @@ def fetch_icons(league, get, progress=None):
     return index
 
 
+def http_get(url, raw=False, timeout=20):
+    import urllib.request
+    req = urllib.request.Request(url, headers={"User-Agent": "luckys-poe2-utility-tools"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        data = r.read()
+    return data if raw else json.loads(data)
+
+
 def icons_age(now=None):
     data = load_json(ICON_INDEX, {})
     if not data.get("items"):
@@ -78,7 +87,7 @@ class IconLibrary:
         if index is None:
             index = load_json(ICON_INDEX, {}).get("items", {})
         bg = np.array(SLOT_BG, float)
-        self.names, feats = [], []
+        self.names, feats, rgba = [], [], []
         for name, info in sorted(index.items()):
             try:
                 img = Image.open(folder / info["file"]).convert("RGBA")
@@ -89,10 +98,39 @@ class IconLibrary:
             rgb = a[..., :3] * alpha + bg * (1 - alpha)
             self.names.append(name)
             feats.append(features(rgb))
+            rgba.append(a)
         self.feats = np.stack(feats) if feats else None
+        self.rgba = np.stack(rgba) if rgba else None
 
     def __len__(self):
         return len(self.names)
+
+    def match_on(self, rgb, bg=None):
+        """Like match, with the icons laid on the crop's own background colour.
+
+        For icons outside the stash (exchange order cards), where the slot is
+        grey rather than navy. bg defaults to the median of the crop's edge.
+        """
+        import numpy as np
+        if self.rgba is None:
+            return []
+        small = resize(rgb, SIZE)
+        if bg is None:
+            edge = np.concatenate([small[:2].reshape(-1, 3), small[-2:].reshape(-1, 3),
+                                   small[:, :2].reshape(-1, 3), small[:, -2:].reshape(-1, 3)])
+            bg = np.median(edge, axis=0)
+        alpha = self.rgba[..., 3:4] / 255
+        lib = self.rgba[..., :3] * alpha + np.asarray(bg, float) * (1 - alpha)
+        m = _mask()
+        v = lib[:, m]                                   # (N, pixels, 3)
+        v = v - v.mean(axis=1, keepdims=True)
+        v /= np.linalg.norm(v, axis=(1, 2), keepdims=True) + 1e-6
+        f = small[m]
+        f = f - f.mean(axis=0)
+        f /= np.linalg.norm(f) + 1e-6
+        scores = (v * f).sum(axis=(1, 2))
+        order = np.argsort(-scores)[:6]
+        return [(float(scores[i]), self.names[i]) for i in order]
 
     def match(self, rgb):
         """[(score, name)] best first for one slot image (any size, RGB)."""
@@ -230,8 +268,44 @@ def slot_count(slot, boxes):
     return best[1] if best else None
 
 
-def read_stash(img, boxes, lib):
-    """Read a stash tab. Returns {"items": {name: count}, "slots": [...], "unknown": n}."""
+def count_crop(img, slot):
+    """The stack size digits in a slot's top left corner, cut away from the icon."""
+    import numpy as np
+    x, y, w, h = slot
+    c = np.asarray(img)[y + 1:y + int(h * .40), x + 1:x + int(w * .62), :3].astype(int)
+    white = c.min(axis=2) > 185
+    rows = np.where(white.sum(axis=1) >= 1)[0]
+    if not len(rows):
+        return None
+    top = rows[0]
+    band = white[top:top + int(h * .22)]
+    cols = np.where(band.sum(axis=0) >= 1)[0]
+    keep = [cols[0]]
+    for cc in cols[1:]:                 # digits sit close together; the icon is further off
+        if cc - keep[-1] <= max(3, int(w * .08)):
+            keep.append(cc)
+        else:
+            break
+    return c[max(0, top - 3):top + int(h * .22) + 2,
+             max(0, keep[0] - 3):keep[-1] + 4].astype(np.uint8)
+
+
+def read_count(img, slot, boxes, reader=None):
+    """Stack size: read from the slot's corner, else from the screen OCR."""
+    if reader is not None:
+        crop = count_crop(img, slot)
+        if crop is not None and crop.size:
+            n = reader(crop)
+            if n:
+                return n
+    return slot_count(slot, boxes)
+
+
+def read_stash(img, boxes, lib, reader=None):
+    """Read a stash tab. Returns {"items": {name: count}, "slots": [...], "unknown": n}.
+
+    reader(crop) -> int reads one stack size (core.read_number in the app).
+    """
     import numpy as np
     a = np.asarray(img)
     slots = []
@@ -239,9 +313,14 @@ def read_stash(img, boxes, lib):
         x, y, w, h = s
         crop = a[y:y + h, x:x + w, :3].astype(float)
         matches = lib.match(crop)
-        name, score = pick_tier(matches, tier_strokes(crop))
-        count = slot_count(s, boxes)
-        ok = name is not None and score >= MATCH_MIN
+        strokes = tier_strokes(crop)
+        name, score = pick_tier(matches, strokes)
+        tiered = len({base_name(n) for sc, n in matches if sc >= score - TIE}) == 1 and \
+            sum(1 for sc, _n in matches if sc >= score - TIE) > 1
+        if score < 0.5:
+            continue                    # an empty place, not an item
+        count = read_count(a, s, boxes, reader)
+        ok = name is not None and (score >= MATCH_MIN or tiered and score >= 0.78)
         slots.append({"slot": s, "name": name if ok else None, "guess": name,
                       "score": round(score, 3), "count": count})
     items = {}

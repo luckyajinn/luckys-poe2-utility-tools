@@ -14,20 +14,32 @@ import time
 from collections import Counter
 
 from .core import DATA_DIR, load_json, norm, save_json
-from .exchange import FEE_RE, currency_score, short
+from .exchange import short
 
 TRADES_PATH = DATA_DIR / "trades.csv"
 STATE_PATH = DATA_DIR / "trades_state.json"
 HEADER = ["time", "session", "run", "leg", "give", "give_qty", "get", "get_qty",
           "gold", "gold_source", "source"]
 
-# Text that marks a filled order. "Order Completed" is what PoE2 shows; the
-# others cover wording changes and OCR that drops a word.
-DONE_WORDS = ("ordercompleted", "completed", "complete", "fulfilled", "filled")
-PARTIAL_WORDS = ("partial",)
+# An order card on the Currency Exchange, measured on a screenshot where the
+# window's title sits 199 px above Place Order (scale 1.0):
+#
+#    Buying                         Selling
+#   [icon]    2    <->    5    [icon]          <- quantities 56 px above status
+#             1 : 2.50   1 : 2.50
+#             ORDER COMPLETED                   <- status, centre of the card
+#
+# Buying (left) is what you get; Selling (right) is what you give.
+REF_SPAN = 199.0                     # title to Place Order at scale 1.0
+QTY_DX, QTY_DY, QTY_W, QTY_H = 49, -56, 64, 28
+ICON_DX, ICON_DY, ICON_R = 134, -43, 27
+DONE_WORDS = ("ordercompleted", "completed", "complete", "fulfilled")
+LISTED_WORDS = ("orderlisted", "listed")
 NUM_RE = re.compile(r"(?<![\d:])(\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?![\d:])")
 RATE_TOL = 0.08          # a trade matches a leg if its ratio is within 8%
 QTY_TOL = 0.25           # and what it gave is within 25% of what was expected
+ICON_SURE = 0.70         # an icon match this good names the currency
+ICON_GUESS = 0.45        # this good: a guess, marked with "?" for you to check
 
 
 # ---------------------------------------------------------------- reading
@@ -43,77 +55,137 @@ def numbers_in(text):
     return [n for n in out if n > 0]
 
 
-def parse_orders(boxes, give_side="right"):
-    """Filled orders on screen: [{"a", "a_qty", "b", "b_qty", "partial", "y"}].
+def card_scale(boxes, marks):
+    """How big the exchange window is drawn, from its title and Place Order."""
+    title = next((b for b in boxes if "currencyexchange" in norm(b["text"])), None)
+    button = next((b for b in boxes if "placeorder" in norm(b["text"])), None)
+    if title and button and button["yc"] > title["yc"]:
+        return (button["yc"] - title["yc"]) / REF_SPAN
+    if marks:                                   # status text is about 15 px tall
+        return max(0.5, sum(m["y1"] - m["y0"] for m in marks) / len(marks) / 15)
+    return 1.0
 
-    A row is every box on the same line as a "completed" marker. The two
-    quantities are taken left to right; currency names are read when the row
-    shows them as text (icons alone give None). Which side you gave is not
-    known for sure from one row, so both are returned as left (a) and right
-    (b), and orient() decides using the run or the give_side setting.
-    """
-    marks = [b for b in boxes if any(w in norm(b["text"]) for w in DONE_WORDS)
-             and len(norm(b["text"])) <= 24]
-    rows = []
-    for m in sorted(marks, key=lambda b: b["yc"]):
-        h = max(8, m["y1"] - m["y0"])
-        if any(abs(r["y"] - m["yc"]) < h for r in rows):
-            continue                            # same row read twice
-        reach = 30 * h
-        line = [b for b in boxes if b is not m and abs(b["yc"] - m["yc"]) <= 1.1 * h
-                and abs(b["xc"] - m["xc"]) <= reach]
-        line.sort(key=lambda b: b["x0"])
-        qtys, names = [], []
-        for b in line:
-            words = norm(b["text"])
-            if any(w in words for w in DONE_WORDS):
-                continue
-            nums = numbers_in(b["text"])
-            if nums:
-                qtys.append((b["xc"], nums[0]))
-            if len(words) >= 4:
-                score, name = currency_score(b["text"])
-                if name and score >= 0.8:
-                    names.append((b["xc"], name))
-        if len(qtys) < 2:
+
+def find_marks(boxes):
+    """Status lines of order cards: [(box, "done" or "listed")], one per card."""
+    out = []
+    for b in sorted(boxes, key=lambda b: (b["yc"], b["xc"])):
+        t = norm(b["text"])
+        if len(t) > 24:
             continue
-        (xa, qa), (xb, qb) = qtys[0], qtys[-1]
-        mid = (xa + xb) / 2
-        left = [n for x, n in names if x < mid]
-        right = [n for x, n in names if x >= mid]
-        rows.append({"a": left[0] if left else None, "a_qty": qa,
-                     "b": right[0] if right else None, "b_qty": qb,
-                     "partial": any(any(w in norm(b["text"]) for w in PARTIAL_WORDS)
-                                    for b in line + [m]),
+        kind = "done" if any(w in t for w in DONE_WORDS) else \
+            "listed" if any(w in t for w in LISTED_WORDS) else None
+        if not kind:
+            continue
+        if kind == "listed" and t == "listed":
+            # "ORDER" and "LISTED" read as two boxes: centre on both
+            order = next((o for o in boxes if norm(o["text"]) == "order"
+                          and abs(o["yc"] - b["yc"]) < 10 and 0 < b["x0"] - o["x1"] < 40), None)
+            if order:
+                b = dict(b, x0=order["x0"], xc=(order["x0"] + b["x1"]) / 2)
+        h = b["y1"] - b["y0"]
+        if any(abs(o["yc"] - b["yc"]) < h and abs(o["xc"] - b["xc"]) < 6 * h for o, _k in out):
+            continue
+        out.append((b, kind))
+    return out
+
+
+def box_number(boxes, x, y, w, h):
+    """A plain number from screen OCR centred near (x, y), or None."""
+    for b in boxes:
+        if abs(b["xc"] - x) <= w * 0.6 and abs(b["yc"] - y) <= h * 0.6:
+            t = b["text"].replace(" ", "")
+            if re.fullmatch(r"\d{1,3}(?:,\d{3})+|\d+", t):
+                return int(t.replace(",", ""))
+    return None
+
+
+def crop(img, x, y, w, h):
+    H, W = img.shape[:2]
+    x0, y0 = int(max(0, x - w / 2)), int(max(0, y - h / 2))
+    x1, y1 = int(min(W, x + w / 2)), int(min(H, y + h / 2))
+    if x1 - x0 < 4 or y1 - y0 < 4:
+        return None
+    return img[y0:y1, x0:x1]
+
+
+def icon_names(img, x, y, r, lib):
+    """[(score, name)] for the icon centred at (x, y), best first."""
+    if lib is None or img is None:
+        return []
+    from .stash import pick_tier, tier_strokes
+    c = crop(img, x, y, 2 * r, 2 * r)
+    if c is None:
+        return []
+    c = c[..., :3].astype(float)
+    matches = lib.match_on(c)
+    name, score = pick_tier(matches, tier_strokes(c))
+    if name and matches and name != matches[0][1]:
+        matches = [(score, name)] + [m for m in matches if m[1] != name]
+    return matches
+
+
+def sure_name(matches):
+    return matches[0][1] if matches and matches[0][0] >= ICON_SURE else None
+
+
+def parse_orders(boxes, img=None, reader=None, lib=None):
+    """Order cards on screen: filled ones in full, listed ones counted.
+
+    Returns (rows, listed). Each row: {"a", "a_qty", "b", "b_qty", "a_icons",
+    "b_icons", "y"}, where a is the Buying side (what you get) and b the
+    Selling side (what you give). reader(crop) -> int reads one quantity
+    (core.read_number); lib is a stash.IconLibrary for the currency names.
+    """
+    marks = find_marks(boxes)
+    s = card_scale(boxes, [m for m, _k in marks])
+    rows, listed = [], 0
+    for m, kind in marks:
+        if kind == "listed":
+            listed += 1
+            continue
+        y = m["yc"] + QTY_DY * s
+        qty = []
+        for dx in (-QTY_DX, QTY_DX):
+            x = m["xc"] + dx * s
+            n = box_number(boxes, x, y, QTY_W * s, QTY_H * s)
+            if n is None and img is not None and reader is not None:
+                c = crop(img, x, y, QTY_W * s, QTY_H * s)
+                n = reader(c) if c is not None else None
+            qty.append(n)
+        if not all(qty):
+            continue
+        iy = m["yc"] + ICON_DY * s
+        a_icons = icon_names(img, m["xc"] - ICON_DX * s, iy, ICON_R * s, lib)
+        b_icons = icon_names(img, m["xc"] + ICON_DX * s, iy, ICON_R * s, lib)
+        rows.append({"a": sure_name(a_icons), "a_qty": qty[0], "b": sure_name(b_icons),
+                     "b_qty": qty[1], "a_icons": a_icons[:4], "b_icons": b_icons[:4],
                      "y": m["yc"]})
-    return rows
+    return rows, listed
 
 
 def parse_gold(boxes):
     """Gold in the inventory panel, or None when the inventory is not open.
 
-    The amount is the lowest plain number inside the panel below its
-    "Inventory" heading. Item stack sizes sit higher up, in the grid.
+    The amount is the lowest number with thousands separators (or 4+ digits)
+    inside the panel below its "Inventory" heading. Stack sizes and flask
+    charges are short numbers, so they never count.
     """
-    inv = None
-    for b in boxes:
-        if norm(b["text"]) == "inventory":
-            inv = b
-            break
+    inv = next((b for b in boxes if norm(b["text"]) == "inventory"), None)
     if not inv:
         return None
     h = max(8, inv["y1"] - inv["y0"])
     best = None
     for b in boxes:
         txt = b["text"].replace(" ", "")
-        if b["yc"] <= inv["y1"] or abs(b["xc"] - inv["xc"]) > 20 * h or b["yc"] > inv["y1"] + 45 * h:
+        if b["yc"] <= inv["y1"] or abs(b["xc"] - inv["xc"]) > 20 * h \
+                or b["yc"] > inv["y1"] + 60 * h:
             continue
-        if not FEE_RE.match(txt):
+        if not re.fullmatch(r"\d{1,3}(?:[,.]\d{3})+|\d{4,}", txt):
             continue
         value = int(re.sub(r"[,.]", "", txt))
-        key = (b["yc"], value)
-        if best is None or key > best[0]:
-            best = (key, value)
+        if best is None or b["yc"] > best[0]:
+            best = (b["yc"], value)
     return best[1] if best else None
 
 
@@ -153,17 +225,54 @@ def match_row(row, run, give_side="right"):
             continue
         prev = run["legs"][i - 1] if i else None
         expect = prev["get_qty"] if prev else step["give"]
-        for side in sides:
-            t = oriented(row, side)
-            if leg_fits(t, step, expect):
-                t["give"], t["get"] = step["have"], step["want"]
-                return i, t
+        # names from icons first; then quantities alone, in case an icon misread
+        for use_names in (True, False):
+            for side in sides:
+                t = oriented(row, side)
+                if not use_names:
+                    t["give"] = t["get"] = None
+                if leg_fits(t, step, expect):
+                    t["give"], t["get"] = step["have"], step["want"]
+                    return i, t
         break                                    # legs fill in order
     return None
 
 
 def order_key(row):
-    return (row["a"] or "", row["a_qty"], row["b"] or "", row["b_qty"])
+    """Quantities only: icon names can differ between two reads of one card."""
+    return (row["a_qty"], row["b_qty"])
+
+
+def name_trade(trade, row, edges=None, give_side="right"):
+    """Fill in missing currency names: a pair you read with the same ratio
+    first, then the icon match as a guess (trade["guess"] is set)."""
+    if trade["give"] and trade["get"]:
+        return trade
+    gi, ge = ("b_icons", "a_icons") if give_side == "right" else ("a_icons", "b_icons")
+    give_opts = [n for _s, n in row.get(gi, [])]
+    get_opts = [n for _s, n in row.get(ge, [])]
+    rate = trade["get_qty"] / trade["give_qty"]
+    best = None
+    for (have, want), e in (edges or {}).items():
+        if trade["give"] and have != trade["give"] or trade["get"] and want != trade["get"]:
+            continue
+        err = abs(rate / e["rate"] - 1)
+        # a pair whose icons also match wins over one that only has the ratio,
+        # and may differ more: you can list an order away from the market ratio
+        bonus = (have in give_opts[:3]) + (want in get_opts[:3])
+        if err > (0.05, 0.25, 0.6)[bonus]:
+            continue
+        key = (bonus, -err)
+        if best is None or key > best[0]:
+            best = (key, have, want)
+    if best:
+        trade["give"], trade["get"] = best[1], best[2]
+        return trade
+    for side, opts in (("give", row.get(gi, [])), ("get", row.get(ge, []))):
+        if not trade[side] and opts and opts[0][0] >= ICON_GUESS:
+            trade[side] = opts[0][1]
+            trade["guess"] = True
+    return trade
 
 
 # ---------------------------------------------------------------- the book
@@ -233,7 +342,7 @@ class TradeBook:
         self.runs = [r for r in st.get("runs", []) if isinstance(r, dict) and "steps" in r]
         self.loose = [t for t in st.get("loose", []) if isinstance(t, dict)]
         self.visible = Counter({tuple(k): n for k, n in st.get("visible", [])
-                                if isinstance(k, list) and len(k) == 4})
+                                if isinstance(k, list) and len(k) == 2})
         self.gold = st.get("gold")                # {"value", "time"} last inventory read
         self.pending = []                         # rows waiting for confirm
         self.pending_time = 0.0
@@ -289,7 +398,7 @@ class TradeBook:
 
     # -------------------------------------------------------- reading orders
 
-    def found(self, rows, now, plans=(), give_side="right"):
+    def found(self, rows, now, plans=(), give_side="right", edges=None):
         """Orders from a read. Returns the new ones, each with its match.
 
         A filled order stays on the list until you collect it, so an order
@@ -326,8 +435,8 @@ class TradeBook:
                 sim["legs"][m[0]] = m[1]
                 out.append({"row": r, "trade": m[1], "leg": m[0], "start": start, "on": True})
             else:
-                out.append({"row": r, "trade": oriented(r, give_side), "leg": None,
-                            "start": None, "on": True})
+                t = name_trade(oriented(r, give_side), r, edges, give_side)
+                out.append({"row": r, "trade": t, "leg": None, "start": None, "on": True})
         self.pending = out
         self.pending_time = now
         return out

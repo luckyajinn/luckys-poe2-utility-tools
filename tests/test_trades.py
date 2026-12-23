@@ -18,15 +18,11 @@ PLAN = {"label": "even ending", "start": 20, "end": 27, "gold": 30333,
 CYCLE = ["Divine Orb", "Exalted Orb", "Reaver Catalyst"]
 
 
-def row(give_qty, get_qty, y, give=None, get=None):
-    """An order row as the game might draw it: what you get left, what you give right."""
-    out = [box(f"{get_qty:,}", 300, y), box(f"{give_qty:,}", 600, y),
-           box("Order Completed", 800, y, w=160)]
-    if get:
-        out.append(box(get, 380, y, w=140))
-    if give:
-        out.append(box(give, 680, y, w=140))
-    return out
+def row(give_qty, get_qty, y, x=450, status="Order Completed"):
+    """An order card as the game draws it: Buying (what you get) left,
+    Selling (what you give) right, status line 56 px under the quantities."""
+    return [box(f"{get_qty:,}", x - 49, y - 56, w=40), box(f"{give_qty:,}", x + 49, y - 56, w=40),
+            box("1:2.50", x - 40, y - 24, w=50, h=12), box(status, x, y, w=160, h=15)]
 
 
 class FakePrices:
@@ -36,28 +32,59 @@ class FakePrices:
 
 
 class ParseTests(unittest.TestCase):
-    def test_reads_only_completed_rows(self):
-        boxes = row(20, 4850, 200) + row(4850, 121, 240) + [
-            box("300", 600, 280), box("11", 300, 280), box("Waiting", 800, 280)]
-        rows = trades.parse_orders(boxes)
+    def test_reads_only_completed_cards(self):
+        boxes = row(20, 4850, 200) + row(4850, 121, 320) + row(300, 11, 440, status="ORDER LISTED")
+        rows, listed = trades.parse_orders(boxes)
         self.assertEqual(len(rows), 2)
+        self.assertEqual(listed, 1)
         self.assertEqual((rows[0]["a_qty"], rows[0]["b_qty"]), (4850, 20))
 
-    def test_reads_names_when_shown(self):
-        rows = trades.parse_orders(row(300, 11, 200, give="Chaos Orb", get="Divine Orb"))
-        t = trades.oriented(rows[0])
-        self.assertEqual((t["give"], t["give_qty"], t["get"], t["get_qty"]),
-                         ("Chaos Orb", 300, "Divine Orb", 11))
+    def test_split_listed_status_counts_once(self):
+        boxes = [box("ORDER", 420, 488, w=50, h=13), box("LISTED", 465, 488, w=40, h=13)]
+        self.assertEqual(trades.parse_orders(boxes)[1], 1)
+
+    def test_scale_from_window(self):
+        # window drawn 1.28x bigger (1440p): title to Place Order 255 px
+        s = 199 * 1.28
+        boxes = [box("CURRENCY EXCHANGE", 650, 100), box("PLACE ORDER", 650, 100 + s),
+                 box("2", 450 - 49 * 1.28, 700 - 56 * 1.28, w=12),
+                 box("5", 450 + 49 * 1.28, 700 - 56 * 1.28, w=12),
+                 box("ORDER COMPLETED", 450, 700, w=200, h=20)]
+        rows, _ = trades.parse_orders(boxes)
+        self.assertEqual((rows[0]["a_qty"], rows[0]["b_qty"]), (2, 5))
+
+    def test_reader_fills_quantities_ocr_missed(self):
+        import numpy as np
+        boxes = [box("Order Completed", 450, 300, w=160, h=15)]
+        img = np.zeros((600, 900, 3), np.uint8)
+        calls = iter([2, 5])
+        rows, _ = trades.parse_orders(boxes, img, reader=lambda c: next(calls))
+        self.assertEqual((rows[0]["a_qty"], rows[0]["b_qty"]), (2, 5))
+
+    def test_names_from_a_pair_read_with_the_same_ratio(self):
+        rows, _ = trades.parse_orders(row(5, 2, 300))
+        edges = {("Breach Splinter", "Exalted Orb"): {"rate": 0.4},
+                 ("Chaos Orb", "Divine Orb"): {"rate": 0.037}}
+        t = trades.name_trade(trades.oriented(rows[0]), rows[0], edges)
+        self.assertEqual((t["give"], t["get"]), ("Breach Splinter", "Exalted Orb"))
+        self.assertNotIn("guess", t)
+
+    def test_icon_guess_when_nothing_else(self):
+        r = {"a": None, "a_qty": 2, "b": None, "b_qty": 5,
+             "a_icons": [(0.6, "Exalted Orb")], "b_icons": [(0.48, "Breach Splinter")]}
+        t = trades.name_trade(trades.oriented(r), r, {})
+        self.assertEqual((t["give"], t["get"], t["guess"]), ("Breach Splinter", "Exalted Orb", True))
 
     def test_clock_is_not_a_quantity(self):
         self.assertEqual(trades.numbers_in("12:34"), [])
         self.assertEqual(trades.numbers_in("4,850"), [4850])
 
     def test_gold_in_inventory(self):
-        boxes = [box("Inventory", 2100, 100), box("20", 1950, 400), box("7", 2000, 500),
-                 box("1,204,500", 2200, 900), box("99", 500, 950)]
-        self.assertEqual(trades.parse_gold(boxes), 1204500)
-        self.assertIsNone(trades.parse_gold([box("1,204,500", 2200, 900)]))
+        boxes = [box("INVENTORY", 1653, 72, h=17), box("INVENTORY", 1449, 86, h=14),
+                 box("300", 1400, 627), box("83", 1456, 628), box("8,170,192", 1395, 918),
+                 box("2", 1712, 1005)]
+        self.assertEqual(trades.parse_gold(boxes), 8170192)
+        self.assertIsNone(trades.parse_gold([box("8,170,192", 1395, 918)]))
 
 
 class BookTests(unittest.TestCase):
@@ -72,8 +99,8 @@ class BookTests(unittest.TestCase):
     def rows(self, *specs):
         boxes = []
         for i, (g, r) in enumerate(specs):
-            boxes += row(g, r, 200 + 40 * i)
-        return trades.parse_orders(boxes)
+            boxes += row(g, r, 200 + 120 * i)
+        return trades.parse_orders(boxes)[0]
 
     def test_first_trade_starts_a_run_and_legs_fill(self):
         b = self.book
@@ -108,9 +135,9 @@ class BookTests(unittest.TestCase):
         self.assertEqual(found[0]["leg"], 0)
 
     def test_trade_outside_a_run_is_valued(self):
-        rows = trades.parse_orders(row(300, 11, 200, give="Chaos Orb", get="Divine Orb"))
+        rows = trades.parse_orders(row(300, 11, 200))[0]
         b = self.book
-        found = b.found(rows, 1)
+        found = b.found(rows, 1, edges={("Chaos Orb", "Divine Orb"): {"rate": 11 / 300}})
         self.assertIsNone(found[0]["leg"])
         b.log(1, prices=FakePrices())
         self.assertAlmostEqual(b.loose[0]["value"], 11 - 300 / 27, 6)

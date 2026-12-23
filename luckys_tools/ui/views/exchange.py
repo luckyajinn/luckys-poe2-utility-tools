@@ -8,20 +8,22 @@ Rates), picked with sub-tabs.
 import tkinter as tk
 
 from ...exchange import clock, fmt_num, rate_text, route_text, short
+from ...trades import run_progress
 from ..theme import P, font
 from ..widgets import Bar, clear
 from .base import View
+from .trades_ui import TradesMixin
 
-TABS = (("runs", "Runs"), ("loops", "Other loops"), ("rates", "Rates"))
+TABS = (("runs", "Runs"), ("loops", "Other loops"), ("rates", "Rates"), ("trades", "Trades"))
 SOON = 30          # seconds: an oldest leg under this turns amber
 
 
-class ExchangeView(View):
+class ExchangeView(TradesMixin, View):
     key = "cx"
     title = "Exchange"
     short = "EX"
     tile_action = "cx_read"
-    keys = (("cx_read", "read"), ("cx_clear", "clear"), ("cx_calibrate", "recalibrate"))
+    keys = (("cx_read", "read"), ("cx_clear", "clear"), ("cx_log", "log"), ("cx_stash", "stash"))
 
     def __init__(self, app):
         super().__init__(app)
@@ -49,6 +51,9 @@ class ExchangeView(View):
     # -------------------------------------------------------- tile and status
 
     def tile(self, now):
+        over = self.trades_tile(now)
+        if over:
+            return over
         cx, loops = self.app.cx, self.app.loops
         best = loops[0] if loops else None
         if best:
@@ -78,6 +83,9 @@ class ExchangeView(View):
         busy = self.busy_status()
         if busy:
             return busy
+        over = self.trades_status(now)
+        if over:
+            return over
         cx = self.app.cx
         if cx.error:
             return "No read", P["bad"]
@@ -140,8 +148,14 @@ class ExchangeView(View):
         best = loops[0] if loops else None
         expanded = self.cfg["expanded"]
         read_key = self.hk("cx_read")
+        book = self.app.book
+        run = book.active()
 
-        if best:
+        if book.pending:
+            self.draw_confirm(fly, now)
+        elif run and run_progress(run):
+            self.draw_run(fly, run, now)
+        elif best:
             self.draw_best(fly, best, now, expanded)
         elif cx.error:
             if self.rebuild("hero", ("err", cx.error)):
@@ -301,9 +315,16 @@ class ExchangeView(View):
                 + fresh_keys
         elif self.tab == "loops":
             data = tuple((tuple(l["cycle"]), round(l["margin"], 4)) for l in loops[:8])
-        else:
+        elif self.tab == "rates":
             data = (tuple(sorted((k, round(e["rate"], 6)) for k, e in cx.edges.items())),
                     fresh_keys)
+        else:
+            book, hold = self.app.book, self.app.hold
+            data = (book.session, len(book.runs), len(book.loose),
+                    tuple(bool(l) for r in book.runs for l in r["legs"]),
+                    book.gold and book.gold["value"], int(now // 30),
+                    tuple(t["time"] for t in hold.tabs), hold.start and hold.start["time"],
+                    self.app.prices.data and self.app.prices.data["time"])
         if not self.rebuild("more", ("cx-more", self.tab, data)):
             return
         more = fly.more
@@ -332,6 +353,10 @@ class ExchangeView(View):
                      font=font(9, "bold")).pack(side="left")
             tk.Label(row, text=f"+{r['profit']:,} {start} ({r['margin'] * 100:.1f}%)", bg=bg,
                      fg=P["go"], font=font(9, "bold")).pack(side="right")
+            go = tk.Label(row, text="Start run", bg=bg, fg=P["accent"], font=font(8, "bold"),
+                          cursor="hand2", padx=self.px(8))
+            go.pack(side="right")
+            go.bind("<Button-1>", lambda e, r=r: self.start_run(r))
             steps = tk.Frame(parent, bg=bg)
             steps.pack(fill="x", padx=(self.px(2), 0))
             tk.Frame(steps, bg=P["line"], width=self.px(2)).pack(side="left", fill="y")
@@ -350,6 +375,14 @@ class ExchangeView(View):
                 extra.append(f"{fmt_num(r['gold'])} gold")
             self.text(parent, ". ".join(extra) + ".", P["faint"], size=8,
                       pady=(self.px(2), 0))
+
+    def start_run(self, plan):
+        import time
+        cycle = [st["have"] for st in plan["steps"]]
+        self.app.book.start_run(plan, cycle, time.time())
+        self.app.say_banner(f"Run started. Place the orders, then press "
+                            f"{self.hk('cx_log')} when they fill.", "go", 10)
+        self.app.touch()
 
     def table_loops(self, parent, fly, now):
         loops = self.app.loops

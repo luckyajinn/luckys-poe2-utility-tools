@@ -34,10 +34,11 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "OCR check failed" }
           & .\python\python.exe -m pip --version
           # Start the window itself (demo data, no hotkeys) and make sure it keeps running
-          $app = Start-Process .\python\python.exe -ArgumentList "-m","luckys_tools","--demo","--expanded" -PassThru -RedirectStandardError "$env:RUNNER_TEMP\ui_err.txt"
+          $app = Start-Process .\python\python.exe -ArgumentList "-m","luckys_tools","--demo","--expanded","--trades" -PassThru -RedirectStandardError "$env:RUNNER_TEMP\ui_err.txt"
           Start-Sleep -Seconds 12
           if ($app.HasExited) { Get-Content "$env:RUNNER_TEMP\ui_err.txt"; throw "the window closed or crashed at start" }
           Stop-Process -Id $app.Id -Force
+          if (Test-Path "$dir\data\error.log") { Get-Content "$dir\data\error.log"; throw "the window logged an error" }
           Write-Host "window started and kept running"
           # Settings too: a crash there once hid the Update button
           Remove-Item "$dir\data\error.log" -ErrorAction SilentlyContinue

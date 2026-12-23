@@ -18,6 +18,8 @@ from ..core import (DATA_DIR, capture, clipboard_seq, cursor_pos, hotkey_label, 
 from ..exchange import ExchangeState, RateHistory, parse_exchange, region_from_boxes
 from ..logbook import LogbookState, parse_panel
 from ..ritual import Prices, RitualState, cost_from_boxes, parse_item_text
+from ..stash import Holdings
+from ..trades import TradeBook
 from . import theme
 from .dock import Dock
 from .flyout import Flyout
@@ -68,6 +70,17 @@ class App:
         self.lb = LogbookState(cfg, rumours)
         self.prices = Prices(cfg)
         self.rt = RitualState(cfg, self.prices)
+        if demo:
+            import tempfile
+            from pathlib import Path
+            tmp = Path(tempfile.mkdtemp(prefix="luckys_demo_"))
+            self.book = TradeBook(tmp / "trades.csv", tmp / "trades_state.json")
+            self.hold = Holdings(tmp / "holdings.json")
+        else:
+            self.book = TradeBook()
+            self.hold = Holdings()
+        self.icon_lib = None          # stash.IconLibrary, loaded on first F10 or F11
+        self.icon_lock = threading.Lock()
         self.last_clip_poll = 0.0
         self.clip_seq = None
         self.pc_clip = None
@@ -586,6 +599,10 @@ class App:
                 self.events.put(("cx_region", region))
             elif action == "cx_read":
                 self.events.put(("cx_pair",) + self.read_exchange())
+            elif action == "cx_log":
+                self.events.put(("cx_orders",) + self.read_orders())
+            elif action == "cx_stash":
+                self.events.put(("cx_stash", self.read_stash_tab()))
             else:
                 if isinstance(img, Exception):
                     raise img
@@ -638,6 +655,87 @@ class App:
             except Exception as exc:
                 self.events.put(("call", lambda exc=exc: self.set_error(f"Capture test failed: {exc}")))
         threading.Thread(target=run, daemon=True).start()
+
+    def icons(self):
+        """The icon library for names in order cards and stash tabs.
+
+        Icons come from poe.ninja once (about 700 small pictures) and are
+        refreshed weekly in the background.
+        """
+        from .. import stash
+        from ..ritual import current_league
+        with self.icon_lock:
+            age = stash.icons_age()
+            if age is None or (self.icon_lib is None and age > 7 * 86400):
+                if age is None:
+                    self.events.put(("call", lambda: self.say_banner(
+                        "Downloading item icons from poe.ninja (first time only, about a "
+                        "minute)...", "dim", 90)))
+                league = self.cfg.get("league") or (self.prices.data or {}).get("league") \
+                    or current_league()
+                try:
+                    stash.fetch_icons(league, stash.http_get)
+                except Exception:
+                    if age is None:
+                        raise
+            if self.icon_lib is None:
+                self.icon_lib = stash.IconLibrary()
+            return self.icon_lib
+
+    def read_orders(self):
+        """F10: filled order cards and the inventory gold, from the whole screen."""
+        from ..core import read_number
+        from ..trades import parse_gold, parse_orders
+        img, _area = capture(int(self.cfg["monitor"]))
+        boxes = ocr_boxes(img)
+        gold = parse_gold(boxes)
+        marks = [b for b in boxes if "order" in b["text"].lower()]
+        if not marks and gold is None:
+            save_debug("orders", img, boxes, "no order cards found")
+            raise ValueError("No exchange orders found. Open the Currency Exchange with "
+                             "your orders showing, then press the key again.")
+        try:
+            lib = self.icons()
+        except Exception:
+            lib = None                 # names then come from the run or your reads
+        rows, listed = parse_orders(boxes, img, read_number, lib)
+        try:                           # the pair on screen also gives names
+            pair = parse_exchange(boxes)
+        except ValueError:
+            pair = None
+        save_debug("orders", img, boxes, f"filled {rows}, listed {listed}, gold {gold}")
+        return rows, listed, gold, pair
+
+    def read_stash_tab(self):
+        """F11: the open stash tab's currency, matched by icon."""
+        from ..core import read_number
+        from ..stash import read_stash
+        img, _area = capture(int(self.cfg["monitor"]))
+        lib = self.icons()
+        boxes = ocr_boxes(img)
+        res = read_stash(img, boxes, lib, read_number)
+        save_debug("stash", img, boxes, f"{res['items']}, unknown {res['unknown']}")
+        if not res["items"]:
+            raise ValueError("No stash items found. Open a stash tab with currency in it, "
+                             "then press the key again.")
+        return res
+
+    def trade_plans(self, now):
+        """[(plan, cycle)] for the suggested runs of the best few loops."""
+        out = []
+        for lp in self.loops[:4]:
+            if lp["margin"] <= 0:
+                continue
+            for plan in self.cx.plans(lp, now):
+                out.append((plan, [st["have"] for st in plan["steps"]]))
+        return out
+
+    def log_trades(self, now):
+        n = self.book.log(now, self.cx.edges, self.prices)
+        self.views["cx"].tab = "trades"
+        self.say_banner(f"Logged {n} trade{'s' if n != 1 else ''}." if n else
+                        "Nothing ticked, nothing logged.", "go" if n else "dim", 6)
+        self.flash("cx", now)
 
     def read_exchange(self):
         region = self.cfg.get("region")
@@ -738,6 +836,8 @@ class App:
                 self.flash("rt", now)
             elif ev == "cx_clear":
                 self.cx.clear()
+            elif ev == "cx_log" and self.book.pending and now - self.book.pending_time < 300:
+                self.log_trades(now)      # second press: log what is ticked
             elif ev == "lb_reset":
                 self.lb.reset()
             elif ev == "lb_auto":
@@ -784,6 +884,31 @@ class App:
                 self.save()
             self.cx.add(pair, now)
             self.flash("cx", now)
+        elif kind == "cx_orders":
+            rows, listed, gold, pair = ev[1:]
+            if pair:
+                self.cx.add(pair, now)
+            self.book.set_gold(gold, now)
+            new = self.book.found(rows, now, self.trade_plans(now), edges=self.cx.edges)
+            self.cx.error = None
+            if not new:
+                waiting = f" {listed} still listed." if listed else ""
+                self.say_banner(f"No new filled orders.{waiting}", "dim", 8)
+            self.flash("cx", now)
+        elif kind == "cx_stash":
+            res = ev[1]
+            self.hold.add_tab(res["items"], now)
+            if not self.hold.start and self.prices.data:
+                self.hold.mark_start(self.prices, now)
+            extra = []
+            if res["unknown"]:
+                extra.append(f"{res['unknown']} not known")
+            if res["no_count"]:
+                extra.append(f"{res['no_count']} without a count")
+            self.say_banner(f"Read {len(res['items'])} kinds of currency"
+                            + (f" ({', '.join(extra)})" if extra else "") + ".", "go", 8)
+            self.views["cx"].tab = "trades"
+            self.flash("cx", now)
         elif kind == "cx_region":
             self.cfg["region"] = ev[1]
             self.save()
@@ -807,7 +932,8 @@ class App:
 
     def poll_ritual(self, now):
         # prices: on first use, then hourly; retry a failure after 5 minutes
-        wanted = self.view == "rt" or self.rt.armed(now)
+        wanted = self.view == "rt" or self.rt.armed(now) or \
+            self.view == "cx" and bool(self.book.runs or self.book.loose or self.hold.tabs)
         if wanted and not self.demo and self.prices.stale(now) and not self.prices.busy \
                 and now - self.last_price_try > 300:
             self.last_price_try = now

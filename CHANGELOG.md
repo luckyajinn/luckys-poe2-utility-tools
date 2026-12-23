@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.4.0
+- Trade log (F10): reads your filled exchange orders, matches them to the
+  suggested run you are doing, and shows expected vs realized profit and gold
+  for each run and the session. Confirm or fix each read before it is logged.
+  Kept in data\trades.csv.
+- Reads the gold in your inventory when it is open, for gold spent per run.
+- Starting point (F11): reads a currency stash tab by matching item icons and
+  shows what you hold in Divine and how it changed since you started.
+- Runs tab: Start run on a suggested run.
+- Fixed: the pair read could fail with "Exchange window not found" when the
+  OCR dropped the "I" of "I want".
+
 ## 1.3.2
 - Fixed: Settings stopped opening partway (it showed only the topic names)
   since 1.3.1, which also hid the Update button.

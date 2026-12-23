@@ -33,10 +33,19 @@ FEE_RE = re.compile(r"^\d{1,3}(?:[,.]\d{3})+$|^\d+$")
 
 
 
+# OCR sometimes drops the small "I" of "I want" / "I have".
+SHORT_KEYS = {"iwant": "want", "ihave": "have"}
+
+
 def find_anchor(boxes, key):
     for b in boxes:
         if key in norm(b["text"]):
             return b
+    alt = SHORT_KEYS.get(key)
+    if alt:
+        for b in boxes:
+            if norm(b["text"]) == alt:
+                return b
     return None
 
 

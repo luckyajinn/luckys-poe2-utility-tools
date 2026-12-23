@@ -63,6 +63,8 @@ DEFAULT_CONFIG = {
         "rt_screen": "<f7>",
         "rt_map": "<f8>",
         "pc_check": "<f9>",
+        "cx_log": "<f10>",
+        "cx_stash": "<f11>",
     },
 }
 
@@ -77,6 +79,8 @@ HOTKEY_LABELS = {
     "rt_screen": "Ritual: new favour screen",
     "rt_map": "Ritual: next map",
     "pc_check": "Price check the next Ctrl+C",
+    "cx_log": "Exchange: log filled orders",
+    "cx_stash": "Exchange: read a stash tab",
 }
 
 
@@ -260,12 +264,8 @@ def ocr_ready():
 
 def ocr_boxes(img):
     """Return a list of dicts: text, x0, y0, x1, y1, xc, yc."""
-    global _ocr_engine
     with _ocr_lock:                  # one OCR at a time across threads
-        if _ocr_engine is None:
-            from rapidocr_onnxruntime import RapidOCR
-            _ocr_engine = RapidOCR()
-        result, _ = _ocr_engine(img)
+        result, _ = _engine()(img)
     boxes = []
     for pts, text, _score in result or []:
         xs = [p[0] for p in pts]
@@ -274,6 +274,60 @@ def ocr_boxes(img):
         boxes.append({"text": text.strip(), "x0": x0, "y0": y0, "x1": x1,
                       "y1": y1, "xc": (x0 + x1) / 2, "yc": (y0 + y1) / 2})
     return boxes
+
+
+def _engine():
+    global _ocr_engine
+    if _ocr_engine is None:
+        from rapidocr_onnxruntime import RapidOCR
+        _ocr_engine = RapidOCR()
+    return _ocr_engine
+
+
+def glyph_box(crop, light=170):
+    """(y0, y1, x0, x1) around the light text in a crop, or None."""
+    import numpy as np
+    mask = np.asarray(crop).min(axis=2) > light
+    cols = np.where(mask.sum(axis=0) > 0)[0]
+    rows = np.where(mask.sum(axis=1) > 0)[0]
+    if not len(cols) or not len(rows):
+        return None
+    return rows[0], rows[-1] + 1, cols[0], cols[-1] + 1
+
+
+def read_number(crop, light=170):
+    """A whole number written in light text on a small crop, or None.
+
+    The OCR model rarely reads a lone digit, so the text is set side by side
+    three times ("5" becomes "555") and the answer must split into three
+    equal parts. That also throws out misreads.
+    """
+    import numpy as np
+    crop = np.ascontiguousarray(np.asarray(crop)[..., :3], dtype=np.uint8)
+    box = glyph_box(crop, light)
+    if box is None:
+        return None
+    y0, y1, x0, x1 = box
+    h = y1 - y0
+    if h < 4:
+        return None
+    m = max(2, h // 3)
+    t = crop[max(0, y0 - m):y1 + m, max(0, x0 - m):x1 + m]
+    scale = max(1.0, 48 / t.shape[0])
+    if scale > 1:
+        import cv2
+        t = cv2.resize(t, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
+    gap = np.repeat(t[:, :1], max(8, t.shape[0] // 2), axis=1)
+    # Three copies with gaps first; five copies side by side if that fails.
+    for copies, parts in (([t, gap, t, gap, t], 3), ([t] * 5, 5)):
+        tri = np.ascontiguousarray(np.hstack(copies))
+        with _ocr_lock:
+            out, _ = _engine().text_recognizer([tri])
+        text = re.sub(r"[^0-9]", "", out[0][0] if out else "")
+        n = len(text)
+        if n and n % parts == 0 and text == text[:n // parts] * parts:
+            return int(text[:n // parts])
+    return None
 
 
 def norm(text):

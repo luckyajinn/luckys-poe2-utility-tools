@@ -2,6 +2,7 @@
 
 Flags: --expanded --logbook --ritual --chase --partial --error --seen --auto
 --settings --price --paper --folded --welcome
+--confirm --run --trades (trade log states)
 """
 
 import time
@@ -34,6 +35,9 @@ def fill(app, argv):
         app.cx.add(pair("Exalted Orb", "Reaver Catalyst", 40, 1, 60), now - 12)
         app.cx.add(pair("Divine Orb", "Exalted Orb", 1, 244, 500), now - 4)
 
+    if "--confirm" in argv or "--run" in argv or "--trades" in argv:
+        fill_trades(app, now, argv)
+
     lb = app.lb
     books = [
         (["Fallen stars", "Warm but risky", "Almost paradise"], "Rhoa's Logbook"),
@@ -64,6 +68,57 @@ def fill(app, argv):
         app.welcome()
     if "--settings" in argv:
         app.root.after(300, app.open_settings)
+
+
+def card(get_qty, give_qty):
+    return {"a": None, "a_qty": get_qty, "b": None, "b_qty": give_qty, "a_icons": [],
+            "b_icons": [], "y": 0}
+
+
+def fill_trades(app, now, argv):
+    """A run from the demo rates: 3 Divine > 732 Exalted > 18 Reaver > 4 Divine."""
+    app.prices.data = {"league": "Demo", "time": now, "prices": {
+        "Divine Orb": 1.0, "Exalted Orb": 1 / 244, "Chaos Orb": 1 / 27,
+        "Reaver Catalyst": 0.22, "Orb of Annulment": 0.08, "Gemcutter's Prism": 0.02}}
+    app.loops = app.cx.loops(now)
+    plans = app.trade_plans(now)
+    book = app.book
+    book.set_gold(8_170_192, now - 300)
+    if "--trades" in argv:
+        for i, ratio in enumerate((0.97, 0.9)):
+            plan, cycle = plans[min(i, len(plans) - 1)]
+            run = book.start_run(plan, cycle, now - 3000 + i * 900)
+            amount = plan["steps"][0]["give"]
+            for k, st in enumerate(plan["steps"]):
+                got = int(amount * st["get"] / st["give"] * (ratio if k == 0 else 1))
+                run["legs"][k] = {"give": st["have"], "give_qty": amount, "get": st["want"],
+                                  "get_qty": got, "gold": plan["gold"] / 3, "time": now}
+                amount = got
+            run["done"] = now - 2500 + i * 900
+        book.save()
+        book.found([{"a": "Divine Orb", "a_qty": 11, "b": "Chaos Orb", "b_qty": 290,
+                     "a_icons": [], "b_icons": [], "y": 0}], now)
+        book.log(now - 100, app.cx.edges, app.prices)
+        app.hold.add_tab({"Divine Orb": 412, "Exalted Orb": 3120, "Chaos Orb": 840,
+                          "Orb of Annulment": 13, "Gemcutter's Prism": 138}, now - 4000)
+        app.hold.mark_start(app.prices, now - 4000)
+        app.hold.add_tab({"Divine Orb": 431, "Exalted Orb": 2650, "Chaos Orb": 560,
+                          "Orb of Annulment": 13, "Gemcutter's Prism": 138}, now)
+        app.views["cx"].tab = "trades"
+        app.cfg["expanded"] = True
+    elif plans:
+        plan, cycle = plans[0]
+        first = plan["steps"][0]
+        if "--run" in argv:
+            book.found([card(first["get"] - 4, first["give"])], now, plans)
+            book.log(now - 250, app.cx.edges, app.prices)
+        else:
+            book.found([card(first["get"] - 4, first["give"]), card(11, 300)], now, plans)
+
+
+def run_progress(run):
+    from .trades import run_progress as rp
+    return rp(run)
 
 
 def item_text(cls, rarity, name, base=None, stack=None):

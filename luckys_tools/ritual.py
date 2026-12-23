@@ -25,7 +25,8 @@ STATS_PATH = DATA_DIR / "ritual_stats.json"
 LOG_PATH = DATA_DIR / "ritual_log.csv"
 
 NINJA = "https://poe.ninja/poe2/api/economy"
-EXCHANGE_TYPES = ["Currency", "Ritual", "Fragments", "Essences", "Runes", "Abyss"]
+EXCHANGE_TYPES = ["Currency", "Ritual", "Fragments", "Essences", "Runes", "Abyss", "Breach",
+                  "Delirium", "Expedition", "SoulCores", "Idols", "UncutGems", "Verisium"]
 UNIQUE_TYPES = ["UniqueAccessories", "UniqueArmours", "UniqueWeapons",
                 "UniqueFlasks", "UniqueJewels", "UniqueCharms"]
 

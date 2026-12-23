@@ -93,6 +93,8 @@ see exactly what it captured.
 | F7 | Ritual: new favour screen |
 | F8 | Ritual: next map |
 | F9 | price check your next Ctrl+C |
+| F10 | Exchange: log filled orders (press again to log the ticked ones) |
+| F11 | Exchange: read the open stash tab |
 
 Every key can be changed in Settings.
 
@@ -138,6 +140,40 @@ so check the first trade of a run before committing more.
 | F1 | read the pair on screen |
 | F2 | clear stored rates (while Exchange is on screen) |
 | F3 | recalibrate (after moving the game window or changing resolution) |
+
+### Trade log: expected vs realized
+
+1. Start a suggested run (Details, Runs, **Start run**), or just place the
+   first order of a run: the first logged trade that fits a suggested run
+   starts it.
+2. When orders fill, open the Currency Exchange with your orders showing and
+   press **F10**. The tool reads the cards marked **Order Completed** (listed
+   ones are only counted), and the gold in your inventory if it is open.
+3. It lists the new filled orders with ticks. Untick a wrong read, or **Edit**
+   to fix a number or name, then press **F10** again (or **Log**).
+4. While a run is going, the panel shows each leg: what was expected, what
+   you got, and where the run is heading. When the last leg is logged, the
+   tile shows the realized profit for a few minutes.
+5. **Details, Trades** shows the session: expected vs realized profit (in
+   Divine), gold expected vs spent, each run, and trades outside a run valued
+   at poe.ninja prices. **New session** starts over; **Open CSV** opens
+   `data\trades.csv`, where every logged trade is kept.
+
+A filled order stays on the list until you collect it, so reading it twice
+does not log it twice. Currency names come from the run, then from pairs you
+read with F1, then from the item icon (shown with `?` when it is a guess).
+Gold spent comes from your inventory gold at the start and end of a run when
+the inventory was open for both reads, else from the fees shown with each pair.
+
+### Starting point: your stash
+
+Open a currency stash tab and press **F11**. Each slot's icon is matched to
+poe.ninja's item pictures (downloaded once, about a minute) and the stack size
+is read. Read each tab you trade from; reading a tab again updates it. The
+Trades tab shows your total in Divine, the biggest holdings, and the change
+since your starting point (**Set as start** to reset it). Items poe.ninja has
+no price for are left out. Check the numbers: a stack size next to a bright
+icon can be misread.
 
 ## Logbook
 

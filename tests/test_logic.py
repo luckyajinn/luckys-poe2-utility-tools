@@ -80,6 +80,14 @@ class ExchangeTests(unittest.TestCase):
                          "40 Exalted = 1 Reaver Catalyst")
 
 
+class AnchorTests(unittest.TestCase):
+    def test_want_without_the_i(self):
+        b = lambda t: {"text": t, "x0": 0, "x1": 10, "y0": 0, "y1": 10, "xc": 5, "yc": 5}
+        self.assertEqual(exchange.find_anchor([b("WANT")], "iwant")["text"], "WANT")
+        self.assertEqual(exchange.find_anchor([b("I HAVE")], "ihave")["text"], "I HAVE")
+        self.assertIsNone(exchange.find_anchor([b("WANTED")], "iwant"))
+
+
 class HistoryTests(unittest.TestCase):
     def test_history_survives_restart_and_gives_range(self):
         with tempfile.TemporaryDirectory() as tmp:
