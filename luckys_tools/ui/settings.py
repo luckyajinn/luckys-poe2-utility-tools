@@ -247,14 +247,14 @@ class Settings:
                     f"{num(cfg['alert_margin_pct'])}%, {start}")
         if cfg.get("alert_sound"):
             exchange += ", sound on"
+        if cfg.get("league"):
+            exchange += f", {cfg['league']}"
         off = (f"off after {num(cfg['auto_off_minutes'])} idle minutes"
                if cfg["auto_off_minutes"] else "never turns off")
         logbook = f"Auto read every {num(cfg['auto_interval_seconds'])} s, {off}"
         ritual = (f"BUY from {num(cfg['buy_min_div'])} div, chase from "
                   f"{num(cfg['chase_min_div'])} div, Tribute OCR "
                   f"{'on' if cfg['ritual_read_cost'] else 'off'}")
-        if cfg.get("league"):
-            ritual += f", {cfg['league']}"
         return {"General": general, "Exchange": exchange, "Logbook": logbook,
                 "Ritual": ritual, "Hotkeys": self.hotkey_summary(hk),
                 "Files": "Edit grades, open data folder, reset position",
@@ -460,17 +460,6 @@ class Settings:
                     app.apply_window_settings)
         self.number("Monitor to read", "0 is automatic: the monitor the game is on.",
                     "monitor", int, 0, 16)
-        def ritual_changed():
-            app.sig.clear()
-            app.live = []
-            if app.active == "rt" and not app.cfg.get("show_ritual"):
-                app.set_active("cx")
-                app.view = "cx"
-            if not app.demo:
-                app.start_hotkeys()
-            self.say("Reopen Settings to see the Ritual options and keys.", P["go"])
-        self.toggle("Show the Ritual tool", "Hidden for now. Its tile and F7 and F8 come back.",
-                    "show_ritual", after=ritual_changed)
         row = self.field("Close the app", "Stops the overlay and its keys.")
         self.button(row, "Quit app", app.quit, kind="danger", side="right")
 
@@ -498,6 +487,8 @@ class Settings:
         self.text_field("Start runs with", "Blank uses the start of the route.",
                         "plan_start", after=lambda: self.app.sig.clear())
         self.toggle("Sound when a loop clears the highlight", "A short beep.", "alert_sound")
+        self.text_field("League for prices", "Blank uses the current league. Prices value "
+                        "your trades and stash.", "league", after=self.app.prices.refresh_async)
 
     def build_logbook(self):
         self.number("Auto read every", "Seconds between reads while auto read is on.",
@@ -511,8 +502,6 @@ class Settings:
         self.number("Count favours as chase from", "Divine. Used for the chase odds.",
                     "chase_min_div", float, 1, 100000)
         self.toggle("Read the Tribute cost", "OCR on the favour tooltip.", "ritual_read_cost")
-        self.text_field("League for prices", "Blank uses the current league.",
-                        "league", after=self.app.prices.refresh_async)
 
     def build_hotkeys(self):
         self.note("Click a key, then press the new one. Esc cancels. Exchange and Logbook "

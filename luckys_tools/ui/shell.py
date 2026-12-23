@@ -737,8 +737,9 @@ class App:
         boxes = ocr_boxes(img)
         res = read_stash(img, boxes, lib, read_number)
         save_debug("stash", img, boxes, f"{res['items']}, unknown {res['unknown']}")
-        from ..debuginfo import stash_report
+        from ..debuginfo import save_slots, stash_report
         self.debug.add(stash_report(res, img, boxes))
+        save_slots(res, img, DATA_DIR / "debug" / "stash_slots")
         if not res["items"]:
             raise ValueError("No stash items found. Open a stash tab with currency in it, "
                              "then press the key again.")

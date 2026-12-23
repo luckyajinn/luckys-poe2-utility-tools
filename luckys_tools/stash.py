@@ -24,6 +24,7 @@ MATCH_MIN = 0.85          # below this a slot is shown as unknown
 TIE = 0.015               # matches this close count as the same icon
 SLOT_BG = (13, 14, 34)    # the navy behind a filled stash slot
 COUNT_RE = re.compile(r"^\d{1,5}$")
+LEVEL_RE = re.compile(r" \(Level (\d+)\)$")   # Thaumaturgic Flux (Level 18)
 
 
 # ---------------------------------------------------------------- icons
@@ -237,6 +238,7 @@ TIER_WORDS = {1: "", 2: "Greater ", 3: "Perfect "}
 
 
 def base_name(name):
+    name = LEVEL_RE.sub("", name)
     return name.replace("Greater ", "").replace("Perfect ", "").replace("Lesser ", "")
 
 
@@ -268,44 +270,66 @@ def slot_count(slot, boxes):
     return best[1] if best else None
 
 
-def count_crop(img, slot):
+def _corner(img, slot):
+    import numpy as np
+    x, y, w, h = slot
+    return np.asarray(img)[y + 1:y + int(h * .45), x + 1:x + w - 1, :3].astype(int)
+
+
+def digit_band(img, slot):
+    """(top, height) of the stack size digits, from the first clean digit
+    shape in the corner (one that touches nothing else), or None."""
+    import cv2
+    import numpy as np
+    h = slot[3]
+    white = (_corner(img, slot).min(axis=2) > 185).astype(np.uint8)
+    n, _lab, st, _c = cv2.connectedComponentsWithStats(white, connectivity=8)
+    parts = sorted((st[i][0], st[i][1], st[i][3]) for i in range(1, n)
+                   if 0.15 * h <= st[i][3] <= 0.26 * h and st[i][2] <= st[i][3]
+                   and st[i][1] <= 0.2 * h)
+    return (int(parts[0][1]), int(parts[0][2])) if parts else None
+
+
+def count_crop(img, slot, band=None):
     """The stack size digits from a slot's top left corner, as clean light
     digits on dark, with every bit of the icon left out.
 
-    Digits are white shapes of one height in a row from the left edge. Shapes
-    of another height, or ones that run on below the digits, are icon.
+    The digits sit in one row of one height. That row comes from a clean
+    digit in this slot, else from `band` (measured on the other slots of the
+    tab). Everything outside the row is cut away first, so a digit touching a
+    white icon (Orb of Annulment) or the icon's edge comes loose; then the
+    full-height shapes in a row from the left are the digits. A comma is too
+    short to count, so 1,234 reads as 1234.
     """
     import cv2
     import numpy as np
     x, y, w, h = slot
-    c = np.asarray(img)[y + 1:y + int(h * .45), x + 1:x + int(w * .62), :3].astype(int)
-    white = (c.min(axis=2) > 185).astype(np.uint8)
-    n, lab, st, _c = cv2.connectedComponentsWithStats(white, connectivity=8)
-    parts = [(int(st[i][0]), int(st[i][1]), int(st[i][2]), int(st[i][3]), i)
-             for i in range(1, n) if st[i][4] >= 3]
-    if not parts:
-        return None
-    parts.sort()
-    # the first tall shape from the left sets the digit height
-    tall = [p for p in parts if p[3] >= h * 0.12]
-    if not tall:
-        return None
-    first = tall[0]
-    dh, top = first[3], first[1]
+    white = (_corner(img, slot).min(axis=2) > 185).astype(np.uint8)
+    # last resort: where the game puts the digits, measured at 1440p (6 and 15 of 70 px)
+    top, dh = digit_band(img, slot) or band or (round(h * 0.086), round(h * 0.214))
+    row = np.zeros_like(white)
+    row[max(0, top - 1):top + dh + 1] = white[max(0, top - 1):top + dh + 1]
+    n, lab, st, _c = cv2.connectedComponentsWithStats(row, connectivity=8)
+    parts = sorted((int(st[i][0]), int(st[i][2]), int(st[i][3]), i, int(st[i][1]))
+                   for i in range(1, n))
     keep, right = [], None
-    for px, py, pw, ph, i in parts:
-        if py + ph > top + dh * 1.25 or py < top - dh * 0.3:
-            continue                      # runs above or below the digit row: icon
-        if ph < dh * 0.55 and pw < dh * 0.3:
-            continue                      # a speck
-        if right is not None and px - right > dh * 0.6:
-            break                         # a gap wider than between digits
-        if ph > dh * 1.25:
+    for px, pw, ph, i, py in parts:
+        if keep and ph < dh * 0.5 and pw < dh * 0.5 and py > top + dh * 0.6 \
+                and px - right <= dh * 0.6:
+            right = px + pw                   # a thousands comma: step over it
             continue
+        if ph < dh * 0.7 or pw > dh:
+            if keep and pw > dh and px - right <= dh * 0.6:
+                break                         # the icon starts right after the digits
+            continue                          # a speck, a comma or a bit of icon
+        if right is not None and px - right > dh * 0.6:
+            break                             # a gap wider than between digits
+        if not keep and px > w * 0.3:
+            break                             # digits start at the left edge
         keep.append(i)
         right = px + pw if right is None else max(right, px + pw)
-    if not keep:
-        return None
+    if not keep or right >= white.shape[1] - 1:
+        return None                           # nothing, or cut off at the slot's edge
     mask = np.isin(lab, keep)
     ys, xs = np.where(mask)
     m = max(2, dh // 3)
@@ -315,10 +339,81 @@ def count_crop(img, slot):
     return np.repeat(out, 3, axis=2)[y0:y1, x0:x1]
 
 
-def read_count(img, slot, boxes, reader=None):
+def tab_band(img, slots):
+    """The usual digit row of a tab: median of the clean ones, or None."""
+    import numpy as np
+    bands = [b for b in (digit_band(img, s) for s in slots) if b]
+    if not bands:
+        return None
+    return (int(np.median([b[0] for b in bands])), int(np.median([b[1] for b in bands])))
+
+
+def read_roman(img, slot):
+    """The Roman numeral in a slot's bottom right (I, V, X letters), as an
+    int, or None. Thaumaturgic Flux shows its level this way (XVIII = 18)."""
+    import cv2
+    import numpy as np
+    x, y, w, h = slot
+    c = np.asarray(img)[y + int(h * .5):y + h - 2, x + int(w * .2):x + w - 2, :3].astype(int)
+    m = ((c.min(axis=2) > 175) & (np.ptp(c, axis=2) < 45)).astype(np.uint8)
+    n, _lab, st, _c = cv2.connectedComponentsWithStats(m, connectivity=8)
+    comps = [st[i] for i in range(1, n) if st[i][3] >= h * 0.12 and st[i][4] >= 6]
+    if not comps:
+        return None
+    tallest = max(s[3] for s in comps)
+    comps = [s for s in comps if s[3] >= tallest * 0.75]
+    base = max(s[1] + s[3] for s in comps)
+    comps = sorted((s for s in comps if abs(s[1] + s[3] - base) <= 3), key=lambda s: s[0])
+    tops = sorted(s[1] for s in comps)
+    top = tops[len(tops) // 2]
+
+    def span(rows):
+        cols = np.nonzero(rows.any(axis=0))[0]
+        return cols[-1] - cols[0] + 1 if len(cols) else 0
+    letters = ""
+    for cx, cy, cw, _ch, _a in comps:
+        cy = max(cy, top)
+        ch = base - cy
+        if ch < 4:
+            return None
+        if cw < ch * 0.45:
+            letters += "I"
+            continue
+        sub = m[cy:cy + ch, cx:cx + cw]
+        k = max(1, ch // 5)
+        letters += "V" if span(sub[-k:]) < span(sub[:k]) * 0.55 else "X"
+    return roman_value(letters)
+
+
+def roman_value(text):
+    vals = {"I": 1, "V": 5, "X": 10}
+    if not text or any(ch not in vals for ch in text):
+        return None
+    total = 0
+    for i, ch in enumerate(text):
+        v = vals[ch]
+        total += -v if i + 1 < len(text) and vals[text[i + 1]] > v else v
+    return total
+
+
+def pick_level(matches, img, slot):
+    """Among near-equal matches like 'Thaumaturgic Flux (Level 18)', the one
+    whose level the slot's numeral shows; None when it cannot tell."""
+    best = matches[0][0] if matches else 0
+    close = [n for sc, n in matches if sc >= best - TIE and LEVEL_RE.search(n)]
+    if len(close) < 2:
+        return None
+    level = read_roman(img, slot)
+    for n in close:
+        if level is not None and int(LEVEL_RE.search(n).group(1)) == level:
+            return n
+    return None
+
+
+def read_count(img, slot, boxes, reader=None, band=None):
     """Stack size: read from the slot's corner, else from the screen OCR."""
     if reader is not None:
-        crop = count_crop(img, slot)
+        crop = count_crop(img, slot, band)
         if crop is not None and crop.size:
             n = reader(crop)
             if n:
@@ -334,20 +429,30 @@ def read_stash(img, boxes, lib, reader=None):
     import numpy as np
     a = np.asarray(img)
     slots = []
-    for s in find_slots(a):
+    found = find_slots(a)
+    band = tab_band(a, found)
+    for s in found:
         x, y, w, h = s
         crop = a[y:y + h, x:x + w, :3].astype(float)
         matches = lib.match(crop)
         strokes = tier_strokes(crop)
         name, score = pick_tier(matches, strokes)
+        level_unread = False
+        if matches and LEVEL_RE.search(matches[0][1]):
+            level = pick_level(matches, a, s)
+            level_unread = level is None and len(
+                [n for sc, n in matches if sc >= score - TIE and LEVEL_RE.search(n)]) > 1
+            name = level or name
         tiered = len({base_name(n) for sc, n in matches if sc >= score - TIE}) == 1 and \
             sum(1 for sc, _n in matches if sc >= score - TIE) > 1
         if score < 0.5:
             continue                    # an empty place, not an item
-        count = read_count(a, s, boxes, reader)
-        ok = name is not None and (score >= MATCH_MIN or tiered and score >= 0.78)
+        count = read_count(a, s, boxes, reader, band)
+        ok = name is not None and not level_unread and \
+            (score >= MATCH_MIN or tiered and score >= 0.78)
         slots.append({"slot": s, "name": name if ok else None, "guess": name,
                       "score": round(score, 3), "count": count, "strokes": strokes,
+                      "level_unread": level_unread,
                       "top": [(round(sc, 3), n) for sc, n in matches[:3]]})
     items = {}
     for sl in slots:

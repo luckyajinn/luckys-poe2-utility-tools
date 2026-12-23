@@ -11,7 +11,7 @@ import io
 import threading
 import time
 
-from .stash import MATCH_MIN
+from .stash import MATCH_MIN, base_name
 
 TITLES = {
     "stash": "Stash tab (F11)",
@@ -152,7 +152,11 @@ def stash_report(res, img=None, boxes=None, now=None):
     for s in slots:
         count = s.get("count")
         count_txt = f"count {count}" if count else "count not read"
-        if not s.get("name"):
+        if not s.get("name") and s.get("level_unread"):
+            unknown.append(row(f"{where(s)}. {base_name(s['guess'])}, match {s['score']:.2f}, "
+                               f"but the level numeral could not be read. "
+                               f"{count_txt.capitalize()}.", thumb(s), "wait"))
+        elif not s.get("name"):
             guess = s.get("guess")
             text = (f"{where(s)}. Best guess {guess}, match {s['score']:.2f} "
                     f"(needs {MATCH_MIN:.2f}).{others(s, guess)} {count_txt.capitalize()}."
@@ -174,12 +178,34 @@ def stash_report(res, img=None, boxes=None, now=None):
                 f"{MATCH_MIN:.2f}). Usually an item poe.ninja does not list, or a slot "
                 f"covered by a tooltip or highlight. Not counted.", unknown),
         section("STASH-NOCOUNT", f"Without a count ({len(no_count)})",
-                "The item was recognised but its stack size could not be read. Not counted.",
+                "The item was recognised but its stack size could not be read. Not counted. "
+                "Full size pictures of these and the unknown slots are in "
+                "data\\debug\\stash_slots.",
                 no_count),
         section("STASH-READ", f"Read ({len(ok)} slots, {kinds} kinds)",
                 "Recognised and counted. Slots holding the same item are added together.",
                 ok, open_=not (unknown or no_count)),
     ], now, boxes)
+
+
+def save_slots(res, img, folder):
+    """Full size pictures of the slots that were not known or had no count,
+    named by place and label, for a closer look. Old ones are removed first."""
+    try:
+        from PIL import Image
+        folder.mkdir(parents=True, exist_ok=True)
+        for old in folder.glob("*.png"):
+            old.unlink()
+        places = grid_places([tuple(s["slot"]) for s in res.get("slots", [])])
+        for s in res.get("slots", []):
+            label = "unknown" if not s.get("name") else ("nocount" if not s.get("count") else None)
+            if not label:
+                continue
+            r, c = places.get(tuple(s["slot"]), (0, 0))
+            x, y, w, h = s["slot"]
+            Image.fromarray(img[y:y + h, x:x + w, :3]).save(folder / f"r{r}c{c}_{label}.png")
+    except Exception:
+        pass
 
 
 # ---------------------------------------------------------------- orders
