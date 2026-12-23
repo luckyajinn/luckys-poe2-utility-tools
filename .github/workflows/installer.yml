@@ -27,6 +27,20 @@ jobs:
           $dir = "$env:RUNNER_TEMP\lt"
           Start-Process dist\LuckysPOE2UtilityTools-Setup.exe -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/DIR=$dir" -Wait
           if (-not (Test-Path "$dir\python\pythonw.exe")) { throw "install failed" }
+          # Install again over it, as an upgrade does: old program files go, data stays
+          New-Item -ItemType Directory -Force "$dir\luckys_tools.prev", "$dir\data" | Out-Null
+          Set-Content "$dir\luckys_tools.prev\old.txt" "left from an earlier version"
+          Set-Content "$dir\python\Lib\site-packages\stale_pkg.txt" "old package"
+          Set-Content "$dir\data\keep.txt" "your settings"
+          Start-Process dist\LuckysPOE2UtilityTools-Setup.exe -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/DIR=$dir" -Wait
+          if (Test-Path "$dir\luckys_tools.prev") { throw "upgrade left the old backup behind" }
+          if (Test-Path "$dir\python\Lib\site-packages\stale_pkg.txt") { throw "upgrade left old Python files" }
+          if (-not (Test-Path "$dir\data\keep.txt")) { throw "upgrade removed the data folder" }
+          if (-not (Test-Path "$dir\python\pythonw.exe")) { throw "upgrade install failed" }
+          $entries = @(Get-ChildItem HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall | Where-Object { (Get-ItemProperty $_.PSPath).DisplayName -like "Lucky's POE2*" })
+          if ($entries.Count -ne 1) { throw "expected one Add/Remove Programs entry, found $($entries.Count)" }
+          Remove-Item "$dir\data\keep.txt"
+          Write-Host "upgrade over an existing install ok"
           Push-Location $dir
           & .\python\python.exe -c "import tkinter, mss, pynput, numpy, rapidocr_onnxruntime, pystray; from PIL import Image; pystray.Icon('t', Image.open('icon.ico')); tkinter.Tk().destroy(); print('bundled python ok')"
           if ($LASTEXITCODE -ne 0) { throw "bundled python check failed" }

@@ -39,6 +39,16 @@ LicenseFile=..\LICENSE
 Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Shortcuts:"
 Name: "startup"; Description: "Start when I sign in to Windows"; GroupDescription: "Shortcuts:"; Flags: unchecked
 
+[InstallDelete]
+; Installing over an older version: remove the old program files first, so
+; nothing from earlier versions (update backups, old Python packages) is left
+; behind. The data folder (settings, grades, logs, trade log) is kept.
+Type: filesandordirs; Name: "{app}\luckys_tools"
+Type: filesandordirs; Name: "{app}\luckys_tools.prev"
+Type: filesandordirs; Name: "{app}\luckys_tools.bad"
+Type: filesandordirs; Name: "{app}\python"
+Type: files; Name: "{app}\data\update_pending.json"
+
 [Files]
 Source: "{#Staging}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
