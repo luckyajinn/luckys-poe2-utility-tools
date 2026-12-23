@@ -68,6 +68,9 @@ see exactly what it captured.
   hidden.
 - **The gear** under the tiles opens Settings. It turns green when an update
   is ready. Quit from Settings, General, **Quit app**.
+- **Tray icon.** The app sits in the hidden icons area by the clock. Click it
+  to show or hide the window. Right-click for Settings, **Check for updates**
+  and **Quit**.
 - **Drag a tile to move the dock.** It remembers where you left it. Near the
   right edge of the screen the flyout opens on the left instead.
 - **Night and Paper colours**: Night for dark scenes, Paper for bright rooms.

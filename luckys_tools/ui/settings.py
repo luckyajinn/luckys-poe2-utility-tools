@@ -525,7 +525,7 @@ class Settings:
         self.button(row, "Reset position", self.reset_position)
         row = self.field("Test screen capture",
                          "Saves and opens exactly what the readers see. Send it if reads fail.")
-        self.button(row, "Test capture", app.test_capture, side="right")
+        self.button(row, "Test capture", self.app.test_capture, side="right")
         self.note("Edit grades opens rumours.json. " + GRADE_SOURCE +
                   " Your changes in rumours.json override them. Reset position moves the "
                   "dock back to the top left corner.")
@@ -630,6 +630,7 @@ class Settings:
             self.app.installing = False
             if not err:
                 self.app.updated_version = release["version"]
+                self.app.tray.refresh()
             self.busy_update = False
             if not self.win.winfo_exists():
                 return

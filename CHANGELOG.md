@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.3.2
+- Fixed: Settings stopped opening partway (it showed only the topic names)
+  since 1.3.1, which also hid the Update button.
+- Tray icon in the hidden icons area by the clock: click to show or hide the
+  window, right-click for Settings, Check for updates and Quit.
+- Check for updates from the tray installs a newer version right away, then
+  offers a restart.
+
 ## 1.3.1
 - Fixed: reads looked at the wrong screen on PCs where Windows' main display
   is not the first monitor in the list. "Monitor to read" is now automatic by

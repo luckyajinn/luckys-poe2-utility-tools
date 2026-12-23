@@ -135,6 +135,8 @@ class App:
             self.root.after(30000, self.confirm_update)
             if cfg.get("check_updates", True):
                 threading.Thread(target=self.check_updates, daemon=True).start()
+        from .tray import Tray
+        self.tray = Tray(self)
         self.root.after(100, self.tick)
 
     # ------------------------------------------------------------ building
@@ -426,6 +428,7 @@ class App:
             self.rt.finish_screen()
             self.rt.save_stats()
         self.save()
+        self.tray.stop()
         self.closed = True
         self.root.destroy()
 
@@ -508,11 +511,52 @@ class App:
                 return
             time.sleep(6 * 3600)
 
+    def check_updates_now(self):
+        """Tray menu: check now and, if there is a newer version, install it."""
+        from .. import updater
+        if self.updated_version:
+            self.say_banner(f"{self.updated_version} is installed. Restart to use it: "
+                            f"click the notice, or Restart in the tray menu.", "go")
+            return
+        if self.installing:
+            self.say_banner("An update is already being installed.", "wait")
+            return
+        self.unhide()
+        self.open_flyout()
+        self.say_banner("Checking for updates...", "dim")
+
+        def work():
+            msg, tone = "", "text"
+            try:
+                release = updater.latest_release()
+                if not updater.is_newer(release):
+                    msg, tone = f"Version {__version__}. You have the latest.", "go"
+                elif self.installing:
+                    msg, tone = "An update is already being installed.", "wait"
+                else:
+                    self.installing = True
+                    try:
+                        updater.install(release)
+                    finally:
+                        self.installing = False
+                    self.events.put(("updated", release["version"]))
+                    msg, tone = (f"Updated to {release['version']}. Click the notice or "
+                                 f"Restart in the tray menu to use it."), "go"
+            except Exception as exc:
+                msg, tone = f"Update check failed: {exc}", "bad"
+            def show():
+                self.open_flyout()
+                self.say_banner(msg, tone)
+            self.events.put(("call", show))
+            self.tray.notify(msg)
+        threading.Thread(target=work, daemon=True).start()
+
     def restart_app(self):
         from .. import updater
         self.save()
         self.rt.finish_screen()
         self.rt.save_stats()
+        self.tray.stop()
         updater.restart()
         self.closed = True
         self.root.destroy()
@@ -718,6 +762,7 @@ class App:
             return
         if kind == "updated":
             self.updated_version = ev[1]
+            self.tray.refresh()
             idle = (not self.busy and self.cx.last is None and self.lb.last is None
                     and not self.cx.edges and not self.lb.auto and not self.rt.items
                     and not self.rt.armed(now))
