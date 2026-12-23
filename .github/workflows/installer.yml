@@ -78,7 +78,10 @@ jobs:
         run: |
           ver=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' luckys_tools/__init__.py)
           if gh release view "v$ver" --repo "${{ github.repository }}" >/dev/null 2>&1; then
-            echo "Release v$ver already exists"; exit 0
+            # Same version, newer build (for example an installer fix): replace the file
+            gh release upload "v$ver" dist/LuckysPOE2UtilityTools-Setup.exe \
+              --repo "${{ github.repository }}" --clobber
+            echo "Release v$ver exists: Setup.exe replaced with this build"; exit 0
           fi
           notes=$(awk -v v="## $ver" '$0==v{f=1;next} /^## /{f=0} f' CHANGELOG.md)
           sha=$(git rev-parse HEAD)
