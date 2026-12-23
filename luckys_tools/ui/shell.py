@@ -698,6 +698,12 @@ class App:
                 except Exception:
                     if age is None:
                         raise
+            elif not stash.extras_current():
+                try:                       # league items poe.ninja does not list
+                    stash.fetch_extra(stash.http_get)
+                    self.icon_lib = None
+                except Exception:
+                    pass
             if self.icon_lib is None:
                 self.icon_lib = stash.IconLibrary()
             return self.icon_lib

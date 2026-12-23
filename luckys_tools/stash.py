@@ -10,6 +10,7 @@ import json
 import re
 import time
 import urllib.parse
+from pathlib import Path
 
 from .core import DATA_DIR, load_json, save_json
 
@@ -59,7 +60,46 @@ def fetch_icons(league, get, progress=None):
         if progress:
             progress(t)
         time.sleep(0.3)
-    save_json(ICON_INDEX, {"time": time.time(), "items": index})
+    old = load_json(ICON_INDEX, {})
+    save_json(ICON_INDEX, {"time": time.time(), "items": index,
+                           "extra_version": old.get("extra_version")})
+    return fetch_extra(get)
+
+
+EXTRA_PATH = Path(__file__).with_name("extra_items.json")
+
+
+def extra_items():
+    """(version, {name: icon url}) for currency poe.ninja does not list."""
+    d = load_json(EXTRA_PATH, {})
+    return int(d.get("version") or 0), d.get("items", {})
+
+
+def extras_current():
+    """True when data/icons already holds this version's extra items."""
+    return load_json(ICON_INDEX, {}).get("extra_version") == extra_items()[0]
+
+
+def fetch_extra(get):
+    """Add the extra items' icons (from poe2db.tw) to data/icons."""
+    ICON_DIR.mkdir(parents=True, exist_ok=True)
+    data = load_json(ICON_INDEX, {})
+    index = data.get("items", {})
+    version, items = extra_items()
+    for name, url in items.items():
+        if name in index:
+            continue                       # poe.ninja lists it now: keep that icon
+        file = "extra_" + url.rsplit("/", 1)[-1]
+        path = ICON_DIR / file
+        if not path.exists():
+            try:
+                path.write_bytes(get(url, raw=True))
+            except Exception:
+                continue
+        index[name] = {"file": file, "type": "Extra"}
+    data.update(items=index, extra_version=version)
+    data.setdefault("time", time.time())
+    save_json(ICON_INDEX, data)
     return index
 
 
@@ -396,18 +436,18 @@ def roman_value(text):
     return total
 
 
-def pick_level(matches, img, slot):
-    """Among near-equal matches like 'Thaumaturgic Flux (Level 18)', the one
-    whose level the slot's numeral shows; None when it cannot tell."""
+def pick_level(matches, img, slot, names=()):
+    """Among near-equal matches like 'Thaumaturgic Flux (Level 18)' (one icon
+    for every level), the level the slot's numeral shows; None when unclear."""
     best = matches[0][0] if matches else 0
     close = [n for sc, n in matches if sc >= best - TIE and LEVEL_RE.search(n)]
     if len(close) < 2:
         return None
     level = read_roman(img, slot)
-    for n in close:
-        if level is not None and int(LEVEL_RE.search(n).group(1)) == level:
-            return n
-    return None
+    if level is None:
+        return None
+    want = f"{LEVEL_RE.sub('', close[0])} (Level {level})"
+    return want if want in close or want in names else None
 
 
 def read_count(img, slot, boxes, reader=None, band=None):
@@ -439,7 +479,7 @@ def read_stash(img, boxes, lib, reader=None):
         name, score = pick_tier(matches, strokes)
         level_unread = False
         if matches and LEVEL_RE.search(matches[0][1]):
-            level = pick_level(matches, a, s)
+            level = pick_level(matches, a, s, lib.names)
             level_unread = level is None and len(
                 [n for sc, n in matches if sc >= score - TIE and LEVEL_RE.search(n)]) > 1
             name = level or name

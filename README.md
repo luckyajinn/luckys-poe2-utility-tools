@@ -173,7 +173,8 @@ the inventory was open for both reads, else from the fees shown with each pair.
 
 Open a currency stash tab and press **F11**. Each slot's icon is matched to
 poe.ninja's item pictures (downloaded once, about a minute) and the stack size
-is read. Read each tab you trade from; reading a tab again updates it. The
+is read. League items poe.ninja does not list (Bloodvials, Irons, Hides and
+more) get their pictures from poe2db.tw. Read each tab you trade from; reading a tab again updates it. The
 Trades tab shows your total in Divine, the biggest holdings, and the change
 since your starting point (**Set as start** to reset it). Items poe.ninja has
 no price for are left out. Check the numbers: a stack size next to a bright

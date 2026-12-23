@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.5.1
+- Stash reader knows this league's items: Bloodvials of Eldra, Komaki,
+  Rithva and Sevira, Bloodstone of Sevira, Mark of Silas, the Irons, Golds,
+  Hides, Sanguar Resin, Thread and Oil, Raw Bloodstone, and other stackable
+  currency poe.ninja does not list. Their icons come from poe2db.tw the
+  first time they are needed. poe.ninja has no price for most of them, so
+  they show as "no price".
+- Thaumaturgic Flux: the level is read from the numeral (XVIII is Level 18).
+- Stack sizes read on white icons (Orb of Annulment), on digits touching the
+  icon's edge, and in the thousands with a comma. A number cut off at the
+  slot's edge is left blank instead of misread.
+- Debug: full size pictures of unknown and count-less slots are saved to
+  data\debug\stash_slots.
+- The Ritual tool is hidden with no setting while it is reworked. League for
+  prices moved to Settings, Exchange.
+
 ## 1.5.0
 - Debug window on Ctrl+F5: what the last read of each kind saw. For the
   stash it lists every slot counted as "not known" or "without a count" with
