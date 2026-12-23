@@ -24,6 +24,7 @@ DEFAULT_CONFIG = {
     "opacity": 0.95,
     "expanded": False,
     "start_hidden": False,
+    "show_ritual": False,         # Ritual tool hidden for now; Settings, General turns it on
     "hide_from_capture": True,   # keep the overlay out of its own screenshots
     "show_on_read": True,
     "theme": "night",            # "night" or "paper"

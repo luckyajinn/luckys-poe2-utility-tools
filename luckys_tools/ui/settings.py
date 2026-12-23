@@ -105,7 +105,8 @@ class Settings:
                     "Logbook": self.build_logbook, "Ritual": self.build_ritual,
                     "Hotkeys": self.build_hotkeys, "Files": self.build_files,
                     "Updates": self.build_updates}
-        for topic in self.TOPICS:
+        topics = [t for t in self.TOPICS if t != "Ritual" or self.app.cfg.get("show_ritual")]
+        for topic in topics:
             self.topic_row(topic)
             panel = self.panels[topic] = tk.Frame(body, bg=P["panel"])
             tk.Frame(panel, bg=P["accent"], width=px(3)).pack(side="left", fill="y")
@@ -288,6 +289,8 @@ class Settings:
         if self.closing or not self.win.winfo_exists():
             return
         for topic, text in self.summaries().items():
+            if topic not in self.rows:          # a hidden topic (Ritual)
+                continue
             if len(text) > SUMMARY_CHARS:
                 text = text[:SUMMARY_CHARS - 3].rstrip(" ,") + "..."
             lbl = self.rows[topic]["summary"]
@@ -457,6 +460,17 @@ class Settings:
                     app.apply_window_settings)
         self.number("Monitor to read", "0 is automatic: the monitor the game is on.",
                     "monitor", int, 0, 16)
+        def ritual_changed():
+            app.sig.clear()
+            app.live = []
+            if app.active == "rt" and not app.cfg.get("show_ritual"):
+                app.set_active("cx")
+                app.view = "cx"
+            if not app.demo:
+                app.start_hotkeys()
+            self.say("Reopen Settings to see the Ritual options and keys.", P["go"])
+        self.toggle("Show the Ritual tool", "Hidden for now. Its tile and F7 and F8 come back.",
+                    "show_ritual", after=ritual_changed)
         row = self.field("Close the app", "Stops the overlay and its keys.")
         self.button(row, "Quit app", app.quit, kind="danger", side="right")
 
@@ -506,6 +520,8 @@ class Settings:
                   "the game, so pick ones the game does not use.")
         px = self.app.px
         for action, label in HOTKEY_LABELS.items():
+            if action.startswith("rt_") and not self.app.cfg.get("show_ritual"):
+                continue
             row = tk.Frame(self.panel, bg=P["panel"])
             row.pack(fill="x", padx=(px(11), px(14)), pady=px(2))
             tk.Label(row, text=label, bg=P["panel"], fg=P["text"], font=font(9)).pack(side="left")

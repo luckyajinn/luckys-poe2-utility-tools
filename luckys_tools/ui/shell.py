@@ -458,7 +458,7 @@ class App:
             self.cx.error = f"Hotkeys unavailable: {exc}"
             return
         from ..core import KeyMatcher, pynput_key_name
-        matcher = KeyMatcher(self.cfg["hotkeys"].values(), self.on_key,
+        matcher = KeyMatcher(self.live_hotkeys().values(), self.on_key,
                              lambda: self.events.put("debug"))
 
         def press(key):
@@ -476,7 +476,7 @@ class App:
     def on_key(self, key):
         """Runs on the hotkey thread. A logbook read grabs the screen right away,
         so you can move the book while the previous read is still processing."""
-        action = resolve_hotkey(self.cfg["hotkeys"], key, self.view)
+        action = resolve_hotkey(self.live_hotkeys(), key, self.view)
         if not action or self.rebinding:
             return
         if action != "lb_read":
@@ -490,6 +490,13 @@ class App:
                 img = exc
             self.events.put(("shot", action, img))
         threading.Thread(target=grab, daemon=True).start()
+
+    def live_hotkeys(self):
+        """Binds in use: the Ritual keys only while the Ritual tool is shown."""
+        hk = self.cfg["hotkeys"]
+        if self.cfg.get("show_ritual"):
+            return dict(hk)
+        return {a: k for a, k in hk.items() if not a.startswith("rt_")}
 
     def stop_hotkeys(self):
         if self.hotkeys:

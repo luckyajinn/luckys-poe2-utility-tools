@@ -54,6 +54,7 @@ def fill(app, argv):
                    "logbook": "Olroth's Logbook", "pos": (400, 300)}, True, now)
     lb.set_auto("--auto" in argv)
     if "--ritual" in argv:
+        cfg["show_ritual"] = True
         fill_ritual(app, now, chase="--chase" in argv)
     if "--logbook" in argv:
         app.show("lb")

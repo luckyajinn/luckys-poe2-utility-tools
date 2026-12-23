@@ -15,6 +15,8 @@
   themselves, even without a suggested run.
 - The banner after logging says the run result, or why the trades are not
   in a run yet.
+- The Ritual tool is hidden for now, with its F7 and F8 keys. Settings,
+  General, Show the Ritual tool brings it back.
 
 ## 1.4.2
 - The window no longer flashes black when it updates. A redraw now changes

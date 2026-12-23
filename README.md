@@ -90,8 +90,8 @@ see exactly what it captured.
 | F4 | Logbook: read |
 | F5 | Logbook: auto read on or off |
 | F6 | show or hide the window |
-| F7 | Ritual: new favour screen |
-| F8 | Ritual: next map |
+| F7 | Ritual: new favour screen (only while the Ritual tool is shown) |
+| F8 | Ritual: next map (only while the Ritual tool is shown) |
 | F9 | price check your next Ctrl+C |
 | F10 | Exchange: log filled orders (press again to log the ticked ones) |
 | F11 | Exchange: read the open stash tab |
@@ -228,6 +228,9 @@ rumour, use Settings, Edit grades, and write entries like:
 | F2 | new section (while Logbook is on screen) |
 
 ## Ritual
+
+Hidden for now. Turn it on in Settings, General, **Show the Ritual tool**;
+its tile and the F7 and F8 keys come back.
 
 Prices your Ritual favours and keeps a long-term record of what you see, so
 you learn your own odds for Mageblood, Headhunter and other chase items.

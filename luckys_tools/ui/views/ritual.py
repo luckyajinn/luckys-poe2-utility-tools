@@ -21,6 +21,10 @@ class RitualView(View):
     tile_action = "rt_screen"
     keys = (("rt_screen", "new screen"), ("rt_map", "next map"))
 
+    def visible(self, now):
+        """Hidden unless Settings, General, Show the Ritual tool is on."""
+        return bool(self.cfg.get("show_ritual"))
+
     # -------------------------------------------------------- tile and status
 
     def tile(self, now):
