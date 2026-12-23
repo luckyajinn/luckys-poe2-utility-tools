@@ -95,8 +95,10 @@ see exactly what it captured.
 | F9 | price check your next Ctrl+C |
 | F10 | Exchange: log filled orders (press again to log the ticked ones) |
 | F11 | Exchange: read the open stash tab |
+| Ctrl+F5 | open or close the debug window (fixed) |
 
-Every key can be changed in Settings.
+Every key can be changed in Settings, except Ctrl+F5, which is kept for the
+debug window: it cannot be given to an action, and pressing it never runs F5.
 
 ## Exchange
 
@@ -145,7 +147,9 @@ so check the first trade of a run before committing more.
 
 1. Start a suggested run (Details, Runs, **Start run**), or just place the
    first order of a run: the first logged trade that fits a suggested run
-   starts it.
+   starts it, with whatever amount you put in (expected profit scales to it).
+   A loop you trade your own way works too: once the trades you log come
+   back to the currency you started with, they become a run by themselves.
 2. When orders fill, open the Currency Exchange with your orders showing and
    press **F10**. The tool reads the cards marked **Order Completed** (listed
    ones are only counted), and the gold in your inventory if it is open.
@@ -174,6 +178,25 @@ Trades tab shows your total in Divine, the biggest holdings, and the change
 since your starting point (**Set as start** to reset it). Items poe.ninja has
 no price for are left out. Check the numbers: a stack size next to a bright
 icon can be misread.
+
+### Debug window (Ctrl+F5)
+
+Shows what the last read of each kind saw, so a number in a banner can be
+traced to what is behind it. Tabs: Stash tab, Exchange orders, Exchange pair,
+Logbook and Trade log. Each section has a code and the same label the app
+uses elsewhere, for example:
+
+- `STASH-UNKNOWN` Not known: each slot with its row and column, a picture,
+  the best icon guess and how close it was.
+- `STASH-NOCOUNT` Without a count: recognised items whose stack size was not
+  read.
+- `TRADES-PENDING`, `TRADES-RUNS`, `TRADES-SINGLE`: each trade read, and why
+  it is or is not part of a run.
+- `OCR-TEXT`: everything the OCR read on screen (folded; click show).
+
+**Copy report** puts the report on the clipboard as text, ready to paste.
+**Open debug folder** opens `data\debug`, with the last screenshot of each
+read.
 
 ## Logbook
 

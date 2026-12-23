@@ -9,8 +9,8 @@ import tkinter as tk
 
 from ...core import DATA_DIR
 from ...exchange import clock, fmt_num, short
-from ...trades import (run_currency, run_progress, run_projection, run_result, to_div,
-                       trade_text)
+from ...trades import (run_currency, run_expected, run_expected_gold, run_progress,
+                       run_projection, run_result, run_start, to_div, trade_text)
 from ..theme import P, font
 from ..widgets import clear, open_path
 
@@ -62,9 +62,11 @@ class TradesMixin:
                 unit = to_div(cur, self.app.prices)
                 head = div(res["profit"] * unit) if unit else \
                     f"{signed(res['profit'])} {short(cur)}"
-                exp = run["exp_end"] - run["exp_start"]
-                return {"head": head.replace(" div", ""), "sub": f"run done, {fmt_num(res['profit'])}"
-                        f" of {fmt_num(exp)}", "state": "go" if res["profit"] > 0 else "bad"}
+                exp = run_expected(run)
+                sub = f"run done, {fmt_num(res['profit'])}" + \
+                    (f" of {fmt_num(exp)}" if exp is not None else "")
+                return {"head": head.replace(" div", ""), "sub": sub,
+                        "state": "go" if res["profit"] > 0 else "bad"}
         return None
 
     def trades_status(self, now):
@@ -211,14 +213,14 @@ class TradesMixin:
     def draw_run(self, fly, run, now):
         done, legs = run_progress(run), len(run["steps"])
         cur = run_currency(run)
-        exp = run["exp_end"] - run["exp_start"]
+        exp = run_expected(run) or 0.0
         sig = ("run", run["id"], tuple(bool(l) for l in run["legs"]))
         if self.rebuild("hero", sig):
             clear(fly.hero)
             self.big_hero(fly, f"{done}/{legs}", P["wait"],
                           f"{(run.get('label') or 'Suggested').capitalize()} run",
                           f"Expected {signed(exp)} {short(cur)} "
-                          f"({exp / run['exp_start'] * 100:.1f}%)")
+                          f"({exp / run_start(run) * 100:.1f}%)")
         if not self.rebuild("sub", sig + (self.app.book.gold and self.app.book.gold["value"],)):
             return
         sub = fly.sub
@@ -253,11 +255,10 @@ class TradesMixin:
                 prev = None if not prev else {"get_qty": give * st["get"] / st["give"]}
         self.rule(sub)
         self.label(sub, "On track for")
-        proj = run_projection(run) - (run["legs"][0]["give_qty"] if run["legs"][0]
-                                      else run["exp_start"])
+        proj = run_projection(run) - run_start(run)
         self.text(sub, f"{self.run_profit_text(run, proj)} at the rates you read.", weight="bold")
         gold = self.app.book.gold
-        self.text(sub, f"Gold: expected {fmt_num(run['exp_gold'])}"
+        self.text(sub, f"Gold: expected {fmt_num(run_expected_gold(run))}"
                        + (f". In your inventory: {gold['value']:,}." if gold else "."),
                   P["faint"], size=8)
 
@@ -286,7 +287,8 @@ class TradesMixin:
                 run, res = r["run"], r["result"]
                 row = tk.Frame(parent, bg=bg)
                 row.pack(fill="x", pady=self.px(1))
-                tk.Label(row, text=" > ".join(short(n) for n in run["cycle"] + run["cycle"][:1]),
+                route = " > ".join(short(n) for n in run["cycle"] + run["cycle"][:1])
+                tk.Label(row, text=route + ("  (no rate)" if run_expected(run) is None else ""),
                          bg=bg, fg=P["text"], font=font(9), anchor="w").pack(side="left")
                 color = P["go"] if res["profit"] >= r["exp"] * 0.9 else P["wait"]
                 tk.Label(row, text=signed(res["profit"]), bg=bg, fg=color, width=6,

@@ -10,7 +10,8 @@ import threading
 import tkinter as tk
 
 from .. import __version__
-from ..core import DATA_DIR, HOTKEY_LABELS, RUMOURS_PATH, hotkey_conflicts, hotkey_label
+from ..core import (DATA_DIR, HOTKEY_LABELS, RUMOURS_PATH, hotkey_conflicts, hotkey_label,
+                    is_debug_hotkey)
 from .theme import P, THEMES, current, font, mono
 from .views.logbook import GRADE_SOURCE
 from .widgets import clear, open_path, set_icon
@@ -716,7 +717,10 @@ class Settings:
                     trial = dict(hk)
                     trial[action] = new
                     clash = hotkey_conflicts(trial).get(new.lower())
-                    if clash:
+                    if is_debug_hotkey(new):
+                        self.say(f"{hotkey_label(new)} is kept for the debug window "
+                                 f"and cannot be used for anything else.")
+                    elif clash:
                         other = [HOTKEY_LABELS[a] for a in clash if a != action]
                         self.say(f"{hotkey_label(new)} is already used by {', '.join(other)}.")
                     else:

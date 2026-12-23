@@ -69,6 +69,13 @@ jobs:
           Stop-Process -Id $app.Id -Force
           if (Test-Path "$dir\data\error.log") { Get-Content "$dir\data\error.log"; throw "settings logged an error" }
           Write-Host "settings opened without errors"
+          # Debug window (Ctrl+F5) with sample reports and slot pictures
+          $app = Start-Process .\python\python.exe -ArgumentList "-m","luckys_tools","--demo","--debug" -PassThru -RedirectStandardError "$env:RUNNER_TEMP\dbg_err.txt"
+          Start-Sleep -Seconds 10
+          if ($app.HasExited) { Get-Content "$env:RUNNER_TEMP\dbg_err.txt"; throw "debug window closed or crashed" }
+          Stop-Process -Id $app.Id -Force
+          if (Test-Path "$dir\data\error.log") { Get-Content "$dir\data\error.log"; throw "debug window logged an error" }
+          Write-Host "debug window opened without errors"
           Pop-Location
           Start-Process "$dir\unins000.exe" -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES" -Wait
           if (Test-Path "$dir\luckys_tools") { throw "uninstall left the program behind" }

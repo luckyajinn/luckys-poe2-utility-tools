@@ -347,7 +347,8 @@ def read_stash(img, boxes, lib, reader=None):
         count = read_count(a, s, boxes, reader)
         ok = name is not None and (score >= MATCH_MIN or tiered and score >= 0.78)
         slots.append({"slot": s, "name": name if ok else None, "guess": name,
-                      "score": round(score, 3), "count": count})
+                      "score": round(score, 3), "count": count, "strokes": strokes,
+                      "top": [(round(sc, 3), n) for sc, n in matches[:3]]})
     items = {}
     for sl in slots:
         if sl["name"] and sl["count"]:

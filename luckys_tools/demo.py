@@ -3,6 +3,7 @@
 Flags: --expanded --logbook --ritual --chase --partial --error --seen --auto
 --settings --price --paper --folded --welcome
 --confirm --run --trades (trade log states)
+--debug (debug window with a sample stash report)
 """
 
 import time
@@ -37,6 +38,8 @@ def fill(app, argv):
 
     if "--confirm" in argv or "--run" in argv or "--trades" in argv:
         fill_trades(app, now, argv)
+    if "--debug" in argv:
+        fill_debug(app, now)
 
     lb = app.lb
     books = [
@@ -162,3 +165,36 @@ def fill_ritual(app, now, chase=False):
         if item:
             item["cost"] = c
     app.show("rt")
+
+
+def fill_debug(app, now):
+    """Sample stash and orders reports, then open the debug window."""
+    from .debuginfo import orders_report, stash_report
+    names = ["Divine Orb", "Chaos Orb", "Exalted Orb", "Orb of Annulment", "Gemcutter's Prism",
+             "Regal Orb", "Vaal Orb", "Orb of Alchemy"]
+    slots = []
+    for i, name in enumerate(names):
+        top = [(0.97, name), (0.71, "Orb of Chance"), (0.66, "Mirror of Kalandra")]
+        slots.append({"slot": (100 + i * 70, 200, 64, 64), "name": name, "guess": name,
+                      "score": 0.97, "count": [431, 560, 2650, 13, 138, None, 22, 4][i],
+                      "top": top})
+    slots.append({"slot": (100, 270, 64, 64), "name": None, "guess": "Greater Chaos Orb",
+                  "score": 0.79, "count": 3,
+                  "top": [(0.79, "Greater Chaos Orb"), (0.78, "Chaos Orb"), (0.6, "Vaal Orb")]})
+    slots.append({"slot": (170, 270, 64, 64), "name": None, "guess": "Perfect Exalted Orb",
+                  "score": 0.62, "count": None,
+                  "top": [(0.62, "Perfect Exalted Orb"), (0.6, "Exalted Orb")]})
+    items = {s["name"]: s["count"] for s in slots if s["name"] and s["count"]}
+    res = {"items": items, "slots": slots, "unknown": 2, "no_count": 1}
+    app.debug.add(orders_report([{"a": "Breach Splinter", "a_qty": 5, "b": "Exalted Orb",
+                                  "b_qty": 2, "a_icons": [(0.91, "Breach Splinter")],
+                                  "b_icons": [(0.95, "Exalted Orb")], "y": 400}],
+                                2, 8170192, None, now=now - 60))
+    try:                                   # pictures need numpy and PIL (always in the installer)
+        import numpy as np
+        img = (np.indices((400, 900)).sum(axis=0) % 256).astype("uint8")
+        img = np.stack([img, img // 2, 255 - img], axis=-1)
+    except Exception:
+        img = None
+    app.debug.add(stash_report(res, img, now=now))
+    app.root.after(300, app.toggle_debug)

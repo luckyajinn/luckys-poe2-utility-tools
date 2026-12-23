@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.5.0
+- Debug window on Ctrl+F5: what the last read of each kind saw. For the
+  stash it lists every slot counted as "not known" or "without a count" with
+  its row, column, a picture and the best icon guess. Also exchange orders,
+  pair, logbook, the trade log (why each trade is or is not in a run) and
+  the OCR text. Copy report puts it on the clipboard.
+- Ctrl+F5 is fixed: it cannot be set as a bind, and it never runs F5.
+- Fixed: a currency loop often did not show expected vs realized on the
+  Trades tab. A run only started when the first trade was close to the
+  suggested amount and ratio. Now any amount starts it (expected profit
+  scales to what you put in), the ratio may be up to 30% off, and trades
+  that come back to the currency they started with become a run by
+  themselves, even without a suggested run.
+- The banner after logging says the run result, or why the trades are not
+  in a run yet.
+
 ## 1.4.2
 - The window no longer flashes black when it updates. A redraw now changes
   the text and colours of the widgets already on screen and only adds or

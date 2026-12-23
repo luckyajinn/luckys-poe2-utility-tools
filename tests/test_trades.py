@@ -126,8 +126,58 @@ class BookTests(unittest.TestCase):
         self.assertEqual((res["start"], res["end"], res["profit"]), (20, 26, 6))
         self.assertEqual((res["gold"], res["gold_source"]), (30_100, "inventory"))
         s = b.summary(FakePrices())
-        self.assertEqual((s["exp"], s["real"]), (7, 6))
+        self.assertAlmostEqual(s["exp"], 7)
+        self.assertAlmostEqual(s["real"], 6)
         self.assertEqual(s["gold_exp"], 30333)
+
+    def named(self, give, give_qty, get, get_qty, y=0):
+        return {"a": get, "a_qty": get_qty, "b": give, "b_qty": give_qty,
+                "a_icons": [], "b_icons": [], "y": y}
+
+    def test_own_amount_and_rate_still_make_a_run_and_expected_scales(self):
+        b = self.book
+        # half the suggested Divine, at a ratio 10% worse than read
+        found = b.found([self.named("Divine Orb", 10, "Exalted Orb", 2196)], 1,
+                        plans=[(PLAN, CYCLE)])
+        self.assertEqual(found[0]["leg"], 0)
+        b.log(1)
+        found = b.found([self.named("Divine Orb", 10, "Exalted Orb", 2196),
+                         self.named("Exalted Orb", 2196, "Reaver Catalyst", 55, 1),
+                         self.named("Reaver Catalyst", 55, "Divine Orb", 12, 2)], 2)
+        self.assertEqual([f["leg"] for f in found], [1, 2])
+        b.log(2)
+        run = b.runs[-1]
+        self.assertTrue(run["done"])
+        self.assertAlmostEqual(trades.run_expected(run), (27 / 20 - 1) * 10)
+        self.assertEqual(trades.run_result(run)["profit"], 2)
+        s = b.summary(FakePrices())
+        self.assertEqual(len(s["runs"]), 1)
+
+    def test_a_loop_of_single_trades_becomes_a_run(self):
+        b = self.book
+        edges = {("Divine Orb", "Exalted Orb"): {"rate": 244, "have_qty": 1, "want_qty": 244,
+                                                 "fee_per_have": 500},
+                 ("Exalted Orb", "Divine Orb"): {"rate": 1 / 240, "have_qty": 240,
+                                                 "want_qty": 1, "fee_per_have": 2}}
+        b.found([self.named("Divine Orb", 5, "Exalted Orb", 1220)], 1, edges=edges)
+        b.log(1, edges)
+        self.assertEqual((len(b.runs), len(b.loose)), (0, 1))
+        b.found([self.named("Divine Orb", 5, "Exalted Orb", 1220),
+                 self.named("Exalted Orb", 1220, "Divine Orb", 6, 1)], 2, edges=edges)
+        b.log(2, edges)
+        self.assertEqual((len(b.runs), len(b.loose)), (1, 0))
+        run = b.runs[0]
+        self.assertTrue(run["auto"] and run["done"])
+        self.assertAlmostEqual(trades.run_expected(run), 5 * 244 / 240 - 5)
+        self.assertEqual(trades.run_result(run)["profit"], 1)
+        self.assertEqual(b.last_done[1], run)
+
+    def test_unrelated_single_trades_stay_single(self):
+        b = self.book
+        b.found([self.named("Divine Orb", 5, "Exalted Orb", 1220),
+                 self.named("Chaos Orb", 50, "Exalted Orb", 300, 1)], 1)
+        b.log(1)
+        self.assertEqual((len(b.runs), len(b.loose)), (0, 2))
 
     def test_wrong_side_setting_still_matches_the_run(self):
         found = self.book.found(self.rows((20, 4850)), 1, plans=[(PLAN, CYCLE)],

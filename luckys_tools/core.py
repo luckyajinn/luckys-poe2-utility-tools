@@ -135,7 +135,8 @@ def load_config():
                          or isinstance(cfg[k], float) and isinstance(v, int)):
             cfg[k] = v
     cfg["hotkeys"].update({k: v for k, v in hotkeys.items()
-                           if k in cfg["hotkeys"] and isinstance(v, str) and v})
+                           if k in cfg["hotkeys"] and isinstance(v, str) and v
+                           and not is_debug_hotkey(v)})
     if not cfg.get("monitor_auto_migrated"):
         # 1 was the old default and meant "first monitor in the list", which is
         # not always Windows' main display. Move it to automatic once.
@@ -172,9 +173,86 @@ def hotkey_conflicts(hotkeys):
     return out
 
 
+# Opens the debug window. Fixed: it cannot be given to any action, and while it
+# is pressed no other bind fires (F5 alone stays the Logbook auto read).
+DEBUG_HOTKEY = "<ctrl>+<f5>"
+MODIFIERS = ("alt", "cmd", "ctrl", "shift")
+
+
+def split_hotkey(key):
+    """'<ctrl>+<F5>' -> (frozenset({'ctrl'}), 'f5')."""
+    parts = [p.strip().strip("<>").lower() for p in key.split("+") if p.strip()]
+    mods = frozenset(p for p in parts if p in MODIFIERS)
+    rest = [p for p in parts if p not in MODIFIERS]
+    return mods, (rest[-1] if rest else "")
+
+
+def is_debug_hotkey(key):
+    return split_hotkey(key) == split_hotkey(DEBUG_HOTKEY)
+
+
+class KeyMatcher:
+    """Turns key presses into hotkeys.
+
+    on_hotkey(bind) gets the bind string as saved in the config. The debug
+    combo calls on_debug() and nothing else. Any other press runs the bind with
+    exactly the held modifiers, or else the bind for the key alone, so F1 still
+    works while Shift is held.
+    """
+
+    def __init__(self, binds, on_hotkey, on_debug):
+        self.binds = {}
+        for b in binds:
+            if b and not is_debug_hotkey(b):
+                self.binds.setdefault(split_hotkey(b), b)
+        self.on_hotkey, self.on_debug = on_hotkey, on_debug
+        self.mods = set()
+        self.down = set()
+
+    def press(self, name):
+        if not name:
+            return
+        base = name.split("_")[0]
+        if base in MODIFIERS:
+            self.mods.add(base)
+            return
+        if name in self.down:          # key repeat while held
+            return
+        self.down.add(name)
+        combo = (frozenset(self.mods), name)
+        if combo == split_hotkey(DEBUG_HOTKEY):
+            self.on_debug()
+            return
+        bind = self.binds.get(combo) or self.binds.get((frozenset(), name))
+        if bind:
+            self.on_hotkey(bind)
+
+    def release(self, name):
+        if not name:
+            return
+        base = name.split("_")[0]
+        if base in MODIFIERS:
+            self.mods.discard(base)
+        self.down.discard(name)
+
+
+def pynput_key_name(key, keyboard):
+    """'f5', 'ctrl_l', 'a' ... for a pynput key, or None."""
+    if isinstance(key, keyboard.Key):
+        return key.name
+    if getattr(key, "char", None) and key.char.isprintable():
+        return key.char.lower()
+    vk = getattr(key, "vk", None)
+    if vk and (48 <= vk <= 57 or 65 <= vk <= 90):
+        return chr(vk).lower()
+    if vk and 112 <= vk <= 135:        # F1..F24 reported without a Key on some layouts
+        return f"f{vk - 111}"
+    return None
+
+
 def resolve_hotkey(hotkeys, key, view):
     """Which action a pressed key runs. Prefers the tool on screen."""
-    actions = [a for a, k in hotkeys.items() if k.lower() == key.lower()]
+    actions = [a for a, k in hotkeys.items() if split_hotkey(k) == split_hotkey(key)]
     for a in actions:
         if a.startswith(view):
             return a

@@ -13,7 +13,7 @@ import tkinter as tk
 from collections import deque
 
 from .. import __version__
-from ..core import (DATA_DIR, capture, clipboard_seq, cursor_pos, hotkey_label, is_windows,
+from ..core import (DATA_DIR, DEBUG_HOTKEY, capture, clipboard_seq, cursor_pos, hotkey_label, is_windows,
                     ocr_boxes, resolve_hotkey, save_config)
 from ..exchange import ExchangeState, RateHistory, parse_exchange, region_from_boxes
 from ..logbook import LogbookState, parse_panel
@@ -79,6 +79,9 @@ class App:
         else:
             self.book = TradeBook()
             self.hold = Holdings()
+        from ..debuginfo import DebugLog
+        self.debug = DebugLog()       # what the last read of each kind saw (Ctrl+F5)
+        self.debug_win = None
         self.icon_lib = None          # stash.IconLibrary, loaded on first F10 or F11
         self.icon_lock = threading.Lock()
         self.last_clip_poll = 0.0
@@ -454,12 +457,17 @@ class App:
         except Exception as exc:
             self.cx.error = f"Hotkeys unavailable: {exc}"
             return
-        hk = self.cfg["hotkeys"]
-        mapping = {}
-        for key in {k.lower() for k in hk.values()}:
-            mapping[key] = lambda k=key: self.on_key(k)
+        from ..core import KeyMatcher, pynput_key_name
+        matcher = KeyMatcher(self.cfg["hotkeys"].values(), self.on_key,
+                             lambda: self.events.put("debug"))
+
+        def press(key):
+            matcher.press(pynput_key_name(key, keyboard))
+
+        def release(key):
+            matcher.release(pynput_key_name(key, keyboard))
         try:
-            self.hotkeys = keyboard.GlobalHotKeys(mapping)
+            self.hotkeys = keyboard.Listener(on_press=press, on_release=release)
             self.hotkeys.daemon = True
             self.hotkeys.start()
         except Exception as exc:
@@ -588,6 +596,7 @@ class App:
         threading.Thread(target=self.worker, args=(action, img), daemon=True).start()
 
     def worker(self, action, img=None):
+        started = time.time()
         try:
             if action == "cx_calibrate":
                 img, area = capture(int(self.cfg["monitor"]))
@@ -617,12 +626,16 @@ class App:
                     raise
                 if action == "lb_read":
                     save_debug("logbook", img, boxes, f"read: {panel['rumours']}")
+                    from ..debuginfo import logbook_report
+                    self.debug.add(logbook_report(panel, boxes=boxes))
                 self.events.put(("lb_panel", panel, action == "lb_read"))
         except ValueError as exc:
             kind = "cx_error" if action.startswith("cx") else "lb_none"
+            self.debug.failed(action, str(exc), started)
             self.events.put((kind, str(exc), action == "lb_read"))
         except Exception as exc:     # shown in the window, never crashes the app
             kind = "cx_error" if action.startswith("cx") else "lb_none"
+            self.debug.failed(action, f"Read failed: {exc}", started)
             self.events.put((kind, f"Read failed: {exc}", True))
         finally:
             self.events.put(("done",))
@@ -704,6 +717,8 @@ class App:
         except ValueError:
             pair = None
         save_debug("orders", img, boxes, f"filled {rows}, listed {listed}, gold {gold}")
+        from ..debuginfo import orders_report
+        self.debug.add(orders_report(rows, listed, gold, pair, img, boxes))
         return rows, listed, gold, pair
 
     def read_stash_tab(self):
@@ -715,6 +730,8 @@ class App:
         boxes = ocr_boxes(img)
         res = read_stash(img, boxes, lib, read_number)
         save_debug("stash", img, boxes, f"{res['items']}, unknown {res['unknown']}")
+        from ..debuginfo import stash_report
+        self.debug.add(stash_report(res, img, boxes))
         if not res["items"]:
             raise ValueError("No stash items found. Open a stash tab with currency in it, "
                              "then press the key again.")
@@ -731,10 +748,27 @@ class App:
         return out
 
     def log_trades(self, now):
+        from ..debuginfo import trades_report
+        from ..trades import run_expected, run_result, short_name
+        before = self.book.last_done
+        plans = self.trade_plans(now)
         n = self.book.log(now, self.cx.edges, self.prices)
         self.views["cx"].tab = "trades"
-        self.say_banner(f"Logged {n} trade{'s' if n != 1 else ''}." if n else
-                        "Nothing ticked, nothing logged.", "go" if n else "dim", 6)
+        msg, tone = (f"Logged {n} trade{'s' if n != 1 else ''}.", "go") if n else \
+            ("Nothing ticked, nothing logged.", "dim")
+        done = self.book.last_done
+        if n and done and done is not before:
+            run = done[1]
+            res, exp = run_result(run), run_expected(run)
+            cur = short_name(run["cycle"][0])
+            if res and res["profit"] is not None:
+                msg += f" Run done: {res['profit']:+,.1f} {cur}" + \
+                    (f", expected {exp:+,.1f}." if exp is not None else ".")
+        elif n and not self.book.active():
+            msg += (" Not part of a run yet. Finish the loop, or press Start run on the "
+                    f"Runs tab first. {hotkey_label(DEBUG_HOTKEY)} shows why.")
+        self.say_banner(msg, tone, 10)
+        self.debug.add(trades_report(self.book, self.prices, plans, now))
         self.flash("cx", now)
 
     def read_exchange(self):
@@ -757,6 +791,8 @@ class App:
                 raise
             region = None
         new_region = None if region else region_from_boxes(boxes, area["left"], area["top"])
+        from ..debuginfo import exchange_report
+        self.debug.add(exchange_report(pair, new_region or region, boxes))
         return pair, new_region
 
     # ------------------------------------------------------------ main loop
@@ -813,6 +849,9 @@ class App:
     def handle(self, ev, now):
         if isinstance(ev, str):                       # a hotkey
             if self.rebinding:
+                return
+            if ev == "debug":
+                self.toggle_debug()
                 return
             if ev == "app_toggle":
                 self.toggle_window()
@@ -889,7 +928,10 @@ class App:
             if pair:
                 self.cx.add(pair, now)
             self.book.set_gold(gold, now)
-            new = self.book.found(rows, now, self.trade_plans(now), edges=self.cx.edges)
+            plans = self.trade_plans(now)
+            new = self.book.found(rows, now, plans, edges=self.cx.edges)
+            from ..debuginfo import trades_report
+            self.debug.add(trades_report(self.book, self.prices, plans, now))
             self.cx.error = None
             if not new:
                 waiting = f" {listed} still listed." if listed else ""
@@ -906,7 +948,9 @@ class App:
             if res["no_count"]:
                 extra.append(f"{res['no_count']} without a count")
             self.say_banner(f"Read {len(res['items'])} kinds of currency"
-                            + (f" ({', '.join(extra)})" if extra else "") + ".", "go", 8)
+                            + (f" ({', '.join(extra)})" if extra else "") + "."
+                            + (f" {hotkey_label(DEBUG_HOTKEY)} shows which." if extra else ""),
+                            "go", 8)
             self.views["cx"].tab = "trades"
             self.flash("cx", now)
         elif kind == "cx_region":
@@ -1073,6 +1117,15 @@ class App:
         self.live.append(fn)
 
     # ------------------------------------------------------------ settings
+
+    def toggle_debug(self):
+        """Ctrl+F5: the debug window with what the last reads saw."""
+        win = self.debug_win
+        if win and win.alive():
+            win.close()
+            return
+        from .debug import DebugWindow
+        self.debug_win = DebugWindow(self)
 
     def open_settings(self):
         if self.settings_win and self.settings_win.winfo_exists():

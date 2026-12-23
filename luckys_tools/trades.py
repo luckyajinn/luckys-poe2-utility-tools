@@ -36,8 +36,11 @@ ICON_DX, ICON_DY, ICON_R = 134, -43, 27
 DONE_WORDS = ("ordercompleted", "completed", "complete", "fulfilled")
 LISTED_WORDS = ("orderlisted", "listed")
 NUM_RE = re.compile(r"(?<![\d:])(\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?![\d:])")
-RATE_TOL = 0.08          # a trade matches a leg if its ratio is within 8%
-QTY_TOL = 0.25           # and what it gave is within 25% of what was expected
+RATE_TOL = 0.30          # a trade named by its icons matches a leg within 30% of the ratio
+QTY_TOL = 0.50           # and within 50% of what the last leg gave you
+STRICT_RATE = 0.08       # by quantities alone (names not read) it must be much closer
+STRICT_QTY = 0.25
+LOOP_WINDOW = 3 * 3600   # trades this close together can form a loop by themselves
 ICON_SURE = 0.70         # an icon match this good names the currency
 ICON_GUESS = 0.45        # this good: a guess, marked with "?" for you to check
 
@@ -198,17 +201,25 @@ def oriented(row, give_side="right"):
     return {"give": row["b"], "give_qty": row["b_qty"], "get": row["a"], "get_qty": row["a_qty"]}
 
 
-def leg_fits(trade, step, expect_give):
-    """Does a trade look like this leg of a run?"""
+def leg_fits(trade, step, expect_give, strict=False):
+    """Does a trade look like this leg of a run?
+
+    expect_give None (the first leg) accepts any amount: you can start a run
+    with more or less than suggested, and the expected result scales with it.
+    """
     if trade["give"] and trade["give"] != step["have"]:
         return False
     if trade["get"] and trade["get"] != step["want"]:
         return False
+    if not trade["give_qty"] or not trade["get_qty"]:
+        return False
     plan_rate = step["get"] / step["give"]
     rate = trade["get_qty"] / trade["give_qty"]
-    if abs(rate / plan_rate - 1) > RATE_TOL:
+    if abs(rate / plan_rate - 1) > (STRICT_RATE if strict else RATE_TOL):
         return False
-    return abs(trade["give_qty"] / expect_give - 1) <= QTY_TOL
+    if expect_give is None:
+        return True
+    return abs(trade["give_qty"] / expect_give - 1) <= (STRICT_QTY if strict else QTY_TOL)
 
 
 def match_row(row, run, give_side="right"):
@@ -224,14 +235,18 @@ def match_row(row, run, give_side="right"):
         if run["legs"][i] is not None:
             continue
         prev = run["legs"][i - 1] if i else None
-        expect = prev["get_qty"] if prev else step["give"]
+        expect = prev["get_qty"] if prev else None
         # names from icons first; then quantities alone, in case an icon misread
         for use_names in (True, False):
             for side in sides:
                 t = oriented(row, side)
                 if not use_names:
                     t["give"] = t["get"] = None
-                if leg_fits(t, step, expect):
+                    if i == 0:
+                        expect = step["give"]
+                elif not (t["give"] and t["get"]):
+                    continue
+                if leg_fits(t, step, expect, strict=not use_names):
                     t["give"], t["get"] = step["have"], step["want"]
                     return i, t
         break                                    # legs fill in order
@@ -285,6 +300,25 @@ def new_run(plan, cycle, now, gold=None, run_id=1):
             "done": None}
 
 
+def run_start(run):
+    """What the run really started with: the first leg's amount once logged."""
+    first = run["legs"][0]
+    return first["give_qty"] if first else run["exp_start"]
+
+
+def run_expected(run):
+    """Expected profit, scaled to what you really started with."""
+    if run.get("exp_end") is None or not run["exp_start"]:
+        return None
+    return (run["exp_end"] / run["exp_start"] - 1) * run_start(run)
+
+
+def run_expected_gold(run):
+    if not run["exp_start"]:
+        return run.get("exp_gold") or 0.0
+    return (run.get("exp_gold") or 0.0) * run_start(run) / run["exp_start"]
+
+
 def run_currency(run):
     return run["steps"][0]["have"]
 
@@ -295,7 +329,7 @@ def run_progress(run):
 
 def run_projection(run):
     """Where the run ends at the read rates, given the legs logged so far."""
-    amount = None
+    amount = run_start(run) if run["legs"][0] is None else None
     for step, leg in zip(run["steps"], run["legs"]):
         if leg is not None:
             amount = leg["get_qty"]
@@ -476,7 +510,66 @@ class TradeBook:
             self.write(t)
             count += 1
         self.skip()
+        if count:
+            self.chain_loose(now, edges)
         return count
+
+    def chain_loose(self, now, edges=None):
+        """Trades outside a run that close a loop become a run of their own.
+
+        Looks back from the newest trade outside a run for a chain where each
+        trade gives what the one before got, ending in what the first gave
+        (Divine > Exalted > Catalyst > Divine). Its expected result uses the
+        rates you read for those pairs; with a pair unread, a run shows the
+        realized result only. Returns the new run or None.
+        """
+        free = [t for t in self.loose if t.get("run") is None and t.get("give")
+                and t.get("get") and now - t.get("time", now) <= LOOP_WINDOW]
+        if len(free) < 2:
+            return None
+        chain = [free[-1]]
+        for t in reversed(free[:-1]):
+            if t["get"] != chain[0]["give"]:
+                continue
+            chain.insert(0, t)
+            if chain[0]["give"] == chain[-1]["get"]:
+                break
+            if len(chain) >= 5:
+                return None
+        if len(chain) < 2 or chain[0]["give"] != chain[-1]["get"]:
+            return None
+        cycle = [t["give"] for t in chain]
+        if len(set(cycle)) != len(cycle):
+            return None
+        steps, amount, gold, known = [], chain[0]["give_qty"], 0.0, True
+        for t in chain:
+            e = (edges or {}).get((t["give"], t["get"]))
+            if e:
+                steps.append({"have": t["give"], "want": t["get"],
+                              "give": e["have_qty"], "get": e["want_qty"]})
+                if e.get("fee_per_have") is not None:
+                    gold += e["fee_per_have"] * amount
+                amount *= e["rate"]
+            else:
+                known = False
+                steps.append({"have": t["give"], "want": t["get"],
+                              "give": t["give_qty"], "get": t["get_qty"]})
+        start = chain[0]["give_qty"]
+        plan = {"label": "your loop", "steps": steps, "start": start,
+                "end": amount if known else None, "gold": gold if known else 0.0}
+        run = new_run(plan, cycle, chain[0]["time"],
+                      run_id=max([r["id"] for r in self.runs] or [0]) + 1)
+        run["legs"] = [dict(t) for t in chain]
+        run["done"] = now
+        run["auto"] = True
+        for t, leg in zip(chain, run["legs"]):
+            t["run"] = leg["run"] = run["id"]
+        ids = {id(t) for t in chain}
+        self.loose = [t for t in self.loose if id(t) not in ids]
+        self.runs.append(run)
+        self.last_done = (now, run)
+        self.save()
+        return run
 
     def write(self, t):
         try:
@@ -509,13 +602,15 @@ class TradeBook:
                 continue
             cur = run_currency(run)
             unit = to_div(cur, prices)
-            e_profit = run["exp_end"] - run["exp_start"]
+            e_profit = run_expected(run)
+            if e_profit is None:
+                e_profit = res["profit"]          # no rate read for a leg: nothing to compare
             if unit is None:
                 unpriced = True
             else:
                 exp += e_profit * unit
                 real += res["profit"] * unit
-            gold_exp += run["exp_gold"]
+            gold_exp += run_expected_gold(run)
             gold_real += res["gold"]
             rows.append({"run": run, "result": res, "exp": e_profit, "unit": unit})
         loose = sum(t.get("value") or 0 for t in self.loose)
@@ -538,6 +633,10 @@ def loose_value(t, prices):
     if a is None or b is None:
         return None
     return b * t["get_qty"] - a * t["give_qty"]
+
+
+def short_name(name):
+    return short(name) if name else "?"
 
 
 def trade_text(t):
