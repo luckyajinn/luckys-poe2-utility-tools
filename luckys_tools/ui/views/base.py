@@ -10,8 +10,10 @@ when that area's signature changes:
         self.add_live("hero", fn)      # fn(now) runs every tick while shown
 
 Signatures live in app.sig, so app.sig.clear() (theme switch, settings change,
-view switch) forces a full redraw. Live callables update clocks and bars
-without rebuilding anything, so the window never flickers.
+view switch) forces a full redraw. clear() does not destroy widgets right
+away: after the draw, reuse.settle() copies the new widgets into old ones of
+the same shape, so a redraw only changes text and colours on screen (see
+ui/reuse.py). Live callables update clocks and bars without any redraw.
 """
 
 import tkinter as tk

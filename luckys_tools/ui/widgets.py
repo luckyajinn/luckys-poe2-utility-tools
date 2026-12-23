@@ -5,6 +5,7 @@ import subprocess
 import tkinter as tk
 
 from ..core import hotkey_label, is_windows
+from .reuse import clear, clear_now, settle  # noqa: F401  (clear reuses widgets)
 from .theme import P, font, grade_color, mono
 
 
@@ -47,9 +48,6 @@ def key_chip(parent, hotkey, bg=None, size=8):
                     highlightbackground=P["faint"])
 
 
-def clear(frame):
-    for w in frame.winfo_children():
-        w.destroy()
 
 
 def div_text(value, short=False):

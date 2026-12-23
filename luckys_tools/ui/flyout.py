@@ -10,7 +10,7 @@ import tkinter as tk
 
 from .. import __version__
 from .theme import P, font
-from .widgets import clear, key_chip
+from .widgets import clear, key_chip, settle
 
 BASE_WIDTH = 360
 
@@ -98,6 +98,7 @@ class Flyout:
         self.draw_notice()
         self.draw_footer(view)
         view.draw(now, self)
+        settle()                 # reuse old widgets before Tk paints (no black flash)
         for fn in app.live:
             fn(now)
 

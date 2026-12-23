@@ -76,6 +76,9 @@ def guard_start():
 def main(argv):
     if len(argv) == 2 and argv[0] == "--test-digits":
         sys.exit(test_digits(argv[1]))
+    if argv == ["--test-redraw"]:
+        from .ui.redraw_check import run
+        sys.exit(run())
     if len(argv) == 2 and argv[0] in ("--test-exchange", "--test-logbook"):
         from .core import load_image, ocr_boxes
         boxes = ocr_boxes(load_image(argv[1]))

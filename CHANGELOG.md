@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.4.2
+- The window no longer flashes black when it updates. A redraw now changes
+  the text and colours of the widgets already on screen and only adds or
+  removes the rows that actually changed, instead of rebuilding the panel.
+- Windows test run checks that redraws reuse widgets and look the same as a
+  fresh build before a release.
+
 ## 1.4.1
 - Fixed: F10 and F11 failed with "RapidOCR object has no attribute
   text_recognizer" on the installed version, which bundles a newer RapidOCR.
