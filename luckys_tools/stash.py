@@ -269,25 +269,50 @@ def slot_count(slot, boxes):
 
 
 def count_crop(img, slot):
-    """The stack size digits in a slot's top left corner, cut away from the icon."""
+    """The stack size digits from a slot's top left corner, as clean light
+    digits on dark, with every bit of the icon left out.
+
+    Digits are white shapes of one height in a row from the left edge. Shapes
+    of another height, or ones that run on below the digits, are icon.
+    """
+    import cv2
     import numpy as np
     x, y, w, h = slot
-    c = np.asarray(img)[y + 1:y + int(h * .40), x + 1:x + int(w * .62), :3].astype(int)
-    white = c.min(axis=2) > 185
-    rows = np.where(white.sum(axis=1) >= 1)[0]
-    if not len(rows):
+    c = np.asarray(img)[y + 1:y + int(h * .45), x + 1:x + int(w * .62), :3].astype(int)
+    white = (c.min(axis=2) > 185).astype(np.uint8)
+    n, lab, st, _c = cv2.connectedComponentsWithStats(white, connectivity=8)
+    parts = [(int(st[i][0]), int(st[i][1]), int(st[i][2]), int(st[i][3]), i)
+             for i in range(1, n) if st[i][4] >= 3]
+    if not parts:
         return None
-    top = rows[0]
-    band = white[top:top + int(h * .22)]
-    cols = np.where(band.sum(axis=0) >= 1)[0]
-    keep = [cols[0]]
-    for cc in cols[1:]:                 # digits sit close together; the icon is further off
-        if cc - keep[-1] <= max(3, int(w * .08)):
-            keep.append(cc)
-        else:
-            break
-    return c[max(0, top - 3):top + int(h * .22) + 2,
-             max(0, keep[0] - 3):keep[-1] + 4].astype(np.uint8)
+    parts.sort()
+    # the first tall shape from the left sets the digit height
+    tall = [p for p in parts if p[3] >= h * 0.12]
+    if not tall:
+        return None
+    first = tall[0]
+    dh, top = first[3], first[1]
+    keep, right = [], None
+    for px, py, pw, ph, i in parts:
+        if py + ph > top + dh * 1.25 or py < top - dh * 0.3:
+            continue                      # runs above or below the digit row: icon
+        if ph < dh * 0.55 and pw < dh * 0.3:
+            continue                      # a speck
+        if right is not None and px - right > dh * 0.6:
+            break                         # a gap wider than between digits
+        if ph > dh * 1.25:
+            continue
+        keep.append(i)
+        right = px + pw if right is None else max(right, px + pw)
+    if not keep:
+        return None
+    mask = np.isin(lab, keep)
+    ys, xs = np.where(mask)
+    m = max(2, dh // 3)
+    y0, y1 = max(0, ys.min() - m), ys.max() + m + 1
+    x0, x1 = max(0, xs.min() - m), xs.max() + m + 1
+    out = np.where(mask[..., None], 235, 25).astype(np.uint8)
+    return np.repeat(out, 3, axis=2)[y0:y1, x0:x1]
 
 
 def read_count(img, slot, boxes, reader=None):

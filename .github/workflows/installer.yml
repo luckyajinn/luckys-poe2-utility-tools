@@ -46,6 +46,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "bundled python check failed" }
           & .\python\python.exe -m luckys_tools --test-logbook "$env:GITHUB_WORKSPACE\docs\samples\logbook_map.png"
           if ($LASTEXITCODE -ne 0) { throw "OCR check failed" }
+          # Order quantities and stash counts with the bundled OCR version
+          & .\python\python.exe -c "import rapidocr_onnxruntime as r; print('rapidocr', r.__file__)"
+          & .\python\python.exe -m luckys_tools --test-digits "$env:GITHUB_WORKSPACE\docs\samples\digits"
+          if ($LASTEXITCODE -ne 0) { throw "number reading check failed" }
           & .\python\python.exe -m pip --version
           # Start the window itself (demo data, no hotkeys) and make sure it keeps running
           $app = Start-Process .\python\python.exe -ArgumentList "-m","luckys_tools","--demo","--expanded","--trades" -PassThru -RedirectStandardError "$env:RUNNER_TEMP\ui_err.txt"

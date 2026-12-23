@@ -284,6 +284,17 @@ def _engine():
     return _ocr_engine
 
 
+def _recognizer():
+    """The text recognizer alone (no detection). RapidOCR 1.2 calls it
+    text_recognizer, 1.3 and later text_rec; both take a list of images and
+    return ([(text, score)], seconds)."""
+    eng = _engine()
+    rec = getattr(eng, "text_rec", None) or getattr(eng, "text_recognizer", None)
+    if rec is None:
+        raise RuntimeError("This RapidOCR version has no text recognizer")
+    return rec
+
+
 def glyph_box(crop, light=170):
     """(y0, y1, x0, x1) around the light text in a crop, or None."""
     import numpy as np
@@ -318,16 +329,27 @@ def read_number(crop, light=170):
         import cv2
         t = cv2.resize(t, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
     gap = np.repeat(t[:, :1], max(8, t.shape[0] // 2), axis=1)
-    # Three copies with gaps first; five copies side by side if that fails.
-    for copies, parts in (([t, gap, t, gap, t], 3), ([t] * 5, 5)):
-        tri = np.ascontiguousarray(np.hstack(copies))
+    pad = np.repeat(t[:, :1], max(8, t.shape[0] // 2), axis=1)
+    # Several readings that must agree. A lone digit is only read reliably
+    # when repeated, a long number also reads fine on its own.
+    tries = (([pad, t, pad], 1), ([t, gap, t, gap, t], 3), ([t] * 5, 5))
+    votes = {}
+    for copies, parts in tries:
+        img = np.ascontiguousarray(np.hstack(copies))
         with _ocr_lock:
-            out, _ = _engine().text_recognizer([tri])
+            out, _ = _recognizer()([img])
         text = re.sub(r"[^0-9]", "", out[0][0] if out else "")
         n = len(text)
         if n and n % parts == 0 and text == text[:n // parts] * parts:
-            return int(text[:n // parts])
-    return None
+            v = int(text[:n // parts])
+            votes[v] = votes.get(v, 0) + 1
+    if not votes:
+        return None
+    best = max(votes.values())
+    winners = [v for v, c in votes.items() if c == best]
+    if len(winners) == 1:
+        return winners[0]
+    return None if best == 1 and len(votes) > 1 and len(winners) > 2 else min(winners, key=lambda v: len(str(v)))
 
 
 def norm(text):

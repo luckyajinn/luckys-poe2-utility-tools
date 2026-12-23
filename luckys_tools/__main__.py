@@ -4,10 +4,35 @@
   python -m luckys_tools --demo               start with sample data, no hotkeys
   python -m luckys_tools --test-exchange IMG  read a Currency Exchange screenshot
   python -m luckys_tools --test-logbook IMG   read an Island Rumours screenshot
+  python -m luckys_tools --test-digits DIR    read the number samples in DIR
 """
 
 import json
 import sys
+
+
+def test_digits(folder):
+    """Read card_<n>.png (an order quantity) and slot_<n>_*.png (a stash slot)
+    with this install's OCR. Fails on any wrong number, or if under 3 in 4
+    read at all: a missing number is shown as such, a wrong one misleads."""
+    from pathlib import Path
+    import numpy as np
+    from .core import load_image, read_number
+    from .stash import read_count
+    files = sorted(Path(folder).glob("*.png"))
+    wrong = read = 0
+    for f in files:
+        want = int(f.stem.split("_")[1])
+        img = np.asarray(load_image(str(f)))[..., :3]
+        if f.stem.startswith("card"):
+            got = read_number(img)
+        else:
+            got = read_count(img, (0, 0, img.shape[1], img.shape[0]), [], read_number)
+        read += got is not None
+        wrong += got is not None and got != want
+        print(f"{f.name}: want {want}, got {got}")
+    print(f"{read} of {len(files)} read, {wrong} wrong")
+    return 1 if wrong or read < 0.75 * len(files) else 0
 
 
 def load_launcher():
@@ -49,6 +74,8 @@ def guard_start():
 
 
 def main(argv):
+    if len(argv) == 2 and argv[0] == "--test-digits":
+        sys.exit(test_digits(argv[1]))
     if len(argv) == 2 and argv[0] in ("--test-exchange", "--test-logbook"):
         from .core import load_image, ocr_boxes
         boxes = ocr_boxes(load_image(argv[1]))

@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.4.1
+- Fixed: F10 and F11 failed with "RapidOCR object has no attribute
+  text_recognizer" on the installed version, which bundles a newer RapidOCR.
+- Stash counts read more reliably: bits of the icon next to the digits are
+  left out, and a count that cannot be read is left blank instead of guessed.
+- Currency names that the newer OCR reads without spaces ("BreachSplinter")
+  are split again.
+- Windows test run now reads sample order quantities and stash counts with
+  the bundled OCR before a release.
+
 ## 1.4.0
 - Trade log (F10): reads your filled exchange orders, matches them to the
   suggested run you are doing, and shows expected vs realized profit and gold

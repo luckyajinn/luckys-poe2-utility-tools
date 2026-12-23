@@ -54,6 +54,7 @@ def to_number(s):
 
 
 def clean_name(raw):
+    raw = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", raw)     # "BreachSplinter" from newer OCR
     cleaned = re.sub(r"[^A-Za-z' ]", " ", raw)
     return re.sub(r"\s+", " ", cleaned).strip()
 
