@@ -69,3 +69,18 @@ class ReportTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class GoldTests(unittest.TestCase):
+    def test_gold_beside_the_stash(self):
+        from luckys_tools.trades import parse_gold
+
+        def b(t, x, y, h=22):
+            w = 12 * len(t)
+            return {"text": t, "x0": x, "y0": y, "x1": x + w, "y1": y + h,
+                    "xc": x + w / 2, "yc": y + h / 2}
+        boxes = [b("NVENTORY", 2040, 82), b("INVENTORY", 1805, 101), b("2,650", 30, 300),
+                 b("349", 55, 614), b("8,344,679", 1741, 1162)]
+        self.assertEqual(parse_gold(boxes), 8344679)
+        self.assertEqual(parse_gold(boxes[:1] + boxes[2:]), 8344679)   # "I" dropped
+        self.assertIsNone(parse_gold(boxes[2:]))                        # inventory closed

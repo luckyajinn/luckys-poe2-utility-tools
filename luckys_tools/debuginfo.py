@@ -182,6 +182,11 @@ def stash_report(res, img=None, boxes=None, now=None):
                 "Full size pictures of these and the unknown slots are in "
                 "data\\debug\\stash_slots.",
                 no_count),
+        section("STASH-GOLD", "Inventory gold",
+                "The number under INVENTORY when the inventory is open beside the stash.",
+                [row(f"{res['gold']:,}") if res.get("gold") is not None else
+                 row("Not read. Open the inventory (I) with the stash to include it.",
+                     tone="dim")]),
         section("STASH-READ", f"Read ({len(ok)} slots, {kinds} kinds)",
                 "Recognised and counted. Slots holding the same item are added together.",
                 ok, open_=not (unknown or no_count)),

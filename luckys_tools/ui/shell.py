@@ -742,6 +742,8 @@ class App:
         lib = self.icons()
         boxes = ocr_boxes(img)
         res = read_stash(img, boxes, lib, read_number)
+        from ..trades import parse_gold
+        res["gold"] = parse_gold(boxes)        # inventory gold, when it is open too
         save_debug("stash", img, boxes, f"{res['items']}, unknown {res['unknown']}")
         from ..debuginfo import save_slots, stash_report
         self.debug.add(stash_report(res, img, boxes))
@@ -953,6 +955,7 @@ class App:
             self.flash("cx", now)
         elif kind == "cx_stash":
             res = ev[1]
+            self.book.set_gold(res.get("gold"), now)
             self.hold.add_tab(res["items"], now)
             if not self.hold.start and self.prices.data:
                 self.hold.mark_start(self.prices, now)
@@ -961,8 +964,9 @@ class App:
                 extra.append(f"{res['unknown']} not known")
             if res["no_count"]:
                 extra.append(f"{res['no_count']} without a count")
+            gold = f" Gold {res['gold']:,}." if res.get("gold") is not None else ""
             self.say_banner(f"Read {len(res['items'])} kinds of currency"
-                            + (f" ({', '.join(extra)})" if extra else "") + "."
+                            + (f" ({', '.join(extra)})" if extra else "") + "." + gold
                             + (f" {hotkey_label(DEBUG_HOTKEY)} shows which." if extra else ""),
                             "go", 8)
             self.views["cx"].tab = "trades"

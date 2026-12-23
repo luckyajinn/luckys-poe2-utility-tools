@@ -174,9 +174,10 @@ def parse_gold(boxes):
     inside the panel below its "Inventory" heading. Stack sizes and flask
     charges are short numbers, so they never count.
     """
-    inv = next((b for b in boxes if norm(b["text"]) == "inventory"), None)
-    if not inv:
+    heads = [b for b in boxes if norm(b["text"]) in ("inventory", "nventory")]
+    if not heads:
         return None
+    inv = min(heads, key=lambda b: (norm(b["text"]) != "inventory", b["y0"]))
     h = max(8, inv["y1"] - inv["y0"])
     best = None
     for b in boxes:

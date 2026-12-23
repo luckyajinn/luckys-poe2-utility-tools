@@ -7,6 +7,8 @@
   currency poe.ninja does not list. Their icons come from poe2db.tw the
   first time they are needed. poe.ninja has no price for most of them, so
   they show as "no price".
+- F11 also reads the gold in your inventory when it is open beside the
+  stash (it was only read by F10), shown in the banner and the debug window.
 - Thaumaturgic Flux: the level is read from the numeral (XVIII is Level 18).
 - Stack sizes read on white icons (Orb of Annulment), on digits touching the
   icon's edge, and in the thousands with a comma. A number cut off at the
