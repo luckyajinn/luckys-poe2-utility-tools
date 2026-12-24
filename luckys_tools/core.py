@@ -26,7 +26,8 @@ DEFAULT_CONFIG = {
     "expanded": False,
     "start_hidden": False,
     "show_ritual": False,         # Ritual tool hidden while it is reworked (no setting for now)
-    "hide_from_capture": True,   # keep the overlay out of its own screenshots
+    "hide_from_capture": False,  # True: keep the overlay out of all screenshots and recordings
+    "capture_shown_moved": False,  # before 1.6.3 the overlay was hidden from screenshots
     "show_on_read": True,
     "theme": "night",            # "night" or "paper"
     "flyout_fold_seconds": 8,    # fold the flyout after this long; 0 keeps it open
@@ -146,6 +147,9 @@ def load_config():
     cfg["hotkeys"].update({k: v for k, v in hotkeys.items()
                            if k in cfg["hotkeys"] and isinstance(v, str) and v
                            and not is_debug_hotkey(v)})
+    if not cfg.get("capture_shown_moved"):
+        cfg["hide_from_capture"] = False   # screenshots of the tool help report problems
+        cfg["capture_shown_moved"] = True
     if not cfg.get("breach_key_moved"):
         if cfg["hotkeys"].get("br_auto", "").lower() == "<f12>":
             cfg["hotkeys"]["br_auto"] = "<f10>"
@@ -343,6 +347,18 @@ def capture(monitor=0, region=None):
         shot = sct.grab(area)
         img = np.array(shot)[:, :, :3][:, :, ::-1]
     return img, area
+
+
+def mask_rects(img, area, rects):
+    """Black out screen rectangles (x, y, w, h) in a capture of `area`.
+    Used to leave this app's own windows out of what the readers see."""
+    for x, y, w, h in rects:
+        x0, y0 = max(0, x - area["left"]), max(0, y - area["top"])
+        x1 = min(img.shape[1], x - area["left"] + w)
+        y1 = min(img.shape[0], y - area["top"] + h)
+        if x1 > x0 and y1 > y0:
+            img[y0:y1, x0:x1] = 0
+    return img
 
 
 _ocr_engine = None

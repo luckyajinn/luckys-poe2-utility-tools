@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.6.3
+- The window can be screenshotted and recorded again, so a problem can be
+  reported with a picture. Reads still leave it out: the app blacks out its
+  own windows in what it reads, so it never reads its own Breach total or
+  rates. Existing installs switch over once; Settings, General, Hide this
+  window from screenshots still hides it from OBS and recordings.
+
 ## 1.6.2
 - Keys only act while the window is shown: with it hidden (F6 or the tray),
   every key but show/hide is ignored. Read keys no longer bring the window

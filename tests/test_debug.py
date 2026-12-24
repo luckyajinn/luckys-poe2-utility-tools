@@ -84,3 +84,16 @@ class GoldTests(unittest.TestCase):
         self.assertEqual(parse_gold(boxes), 8344679)
         self.assertEqual(parse_gold(boxes[:1] + boxes[2:]), 8344679)   # "I" dropped
         self.assertIsNone(parse_gold(boxes[2:]))                        # inventory closed
+
+
+class MaskTests(unittest.TestCase):
+    def test_own_windows_are_blacked_out_in_reads(self):
+        import numpy as np
+        from luckys_tools.core import mask_rects
+        img = np.full((100, 200, 3), 255, np.uint8)
+        area = {"left": 1000, "top": 500, "width": 200, "height": 100}
+        # one window inside the capture, one half off its edge, one elsewhere
+        mask_rects(img, area, [(1010, 510, 20, 10), (1190, 590, 50, 50), (0, 0, 50, 50)])
+        self.assertTrue((img[10:20, 10:30] == 0).all())
+        self.assertTrue((img[90:100, 190:200] == 0).all())
+        self.assertEqual(int((img == 0).all(axis=2).sum()), 20 * 10 + 10 * 10)

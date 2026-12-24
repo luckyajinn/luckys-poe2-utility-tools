@@ -458,7 +458,8 @@ class Settings:
         self.toggle("Keep the window on top", "Stays above the game window.",
                     "always_on_top", app.apply_window_settings)
         self.toggle("Hide this window from screenshots",
-                    "Keeps it out of its own reads. Turn off to show it in OBS or recordings.",
+                    "Keeps it out of screenshots, OBS and recordings. Off lets you "
+                    "screenshot it to report a problem; reads leave it out either way.",
                     "hide_from_capture", app.no_activate)
         self.number("Opacity", "0.3 to 1.0.", "opacity", float, 0.3, 1.0,
                     app.apply_window_settings)

@@ -13,7 +13,7 @@ import tkinter as tk
 from collections import deque
 
 from .. import __version__
-from ..core import (DATA_DIR, DEBUG_HOTKEY, capture, clipboard_seq, cursor_pos, hotkey_label, is_windows,
+from ..core import (DATA_DIR, DEBUG_HOTKEY, capture, mask_rects, clipboard_seq, cursor_pos, hotkey_label, is_windows,
                     ocr_boxes, resolve_hotkey, save_config)
 from ..exchange import ExchangeState, RateHistory, parse_exchange, region_from_boxes
 from ..breach import BreachState
@@ -114,6 +114,7 @@ class App:
         self.hotkeys = None
         self.rebinding = False
         self.settings_win = None
+        self.own_rects = []           # this app's windows on screen, left out of reads
         self.sig = {}                 # last drawn structure per flyout area
         self.live = []                # callables that refresh time-based widgets
         self.loops = []
@@ -253,7 +254,7 @@ class App:
             user32.SetWindowLongW(hwnd, GWL_EXSTYLE, style | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW)
         except Exception:
             pass
-        exclude_from_capture(self.root, bool(self.cfg.get("hide_from_capture", True)))
+        exclude_from_capture(self.root, bool(self.cfg.get("hide_from_capture", False)))
 
     def hide(self):
         self.root.withdraw()
@@ -495,11 +496,35 @@ class App:
 
         def grab():
             try:
-                img = capture(int(self.cfg["monitor"]))[0]
+                img = self.grab(int(self.cfg["monitor"]))[0]
             except Exception as exc:
                 img = exc
             self.events.put(("shot", action, img))
         threading.Thread(target=grab, daemon=True).start()
+
+    def grab(self, monitor, region=None):
+        """A screenshot with this app's own windows blacked out, so a read never
+        sees the overlay's text (its Breach total, its rates) even when the
+        overlay is not hidden from screenshots. Safe from any thread: the window
+        places come from own_rects, refreshed on the main thread."""
+        img, area = capture(monitor, region)
+        if self.cfg.get("hide_from_capture") and is_windows():
+            return img, area       # Windows already leaves the window out of captures
+        return mask_rects(img, area, list(self.own_rects)), area
+
+    def update_own_rects(self):
+        """Where this app's windows are on screen (main thread only)."""
+        rects = []
+        wins = [self.root] + [w for w in self.root.winfo_children()
+                              if isinstance(w, tk.Toplevel)]
+        for w in wins:
+            try:
+                if w.winfo_exists() and w.winfo_viewable():
+                    rects.append((w.winfo_rootx(), w.winfo_rooty(),
+                                  w.winfo_width(), w.winfo_height()))
+            except tk.TclError:
+                pass
+        self.own_rects = rects
 
     def key_allowed(self, action):
         """Keys act only while the window is on screen, and a tool's keys only
@@ -628,7 +653,7 @@ class App:
         started = time.time()
         try:
             if action == "cx_calibrate":
-                img, area = capture(int(self.cfg["monitor"]))
+                img, area = self.grab(int(self.cfg["monitor"]))
                 boxes = ocr_boxes(img)
                 region = region_from_boxes(boxes, area["left"], area["top"])
                 if not region:
@@ -647,7 +672,7 @@ class App:
                 if isinstance(img, Exception):
                     raise img
                 if img is None:
-                    img, _ = capture(int(self.cfg["monitor"]))
+                    img, _ = self.grab(int(self.cfg["monitor"]))
                 boxes = ocr_boxes(img)
                 try:
                     panel = parse_panel(boxes)
@@ -676,7 +701,7 @@ class App:
         def work():
             from PIL import Image
             import mss
-            img, area = capture(int(self.cfg["monitor"]))
+            img, area = self.grab(int(self.cfg["monitor"]))
             folder = DATA_DIR / "debug"
             folder.mkdir(parents=True, exist_ok=True)
             path = folder / "capture_test.png"
@@ -736,7 +761,7 @@ class App:
         """F10: filled order cards and the inventory gold, from the whole screen."""
         from ..core import read_number
         from ..trades import parse_gold, parse_orders
-        img, _area = capture(int(self.cfg["monitor"]))
+        img, _area = self.grab(int(self.cfg["monitor"]))
         boxes = ocr_boxes(img)
         gold = parse_gold(boxes)
         marks = [b for b in boxes if "order" in b["text"].lower()]
@@ -762,7 +787,7 @@ class App:
         """F11: the open stash tab's currency, matched by icon."""
         from ..core import read_number
         from ..stash import read_stash
-        img, _area = capture(int(self.cfg["monitor"]))
+        img, _area = self.grab(int(self.cfg["monitor"]))
         lib = self.icons()
         boxes = ocr_boxes(img)
         res = read_stash(img, boxes, lib, read_number)
@@ -782,7 +807,7 @@ class App:
         Returns ([readings], [texts seen near them])."""
         from ..breach import area_box, hiveblood_boxes, read_popups
         from ..core import read_number_scored
-        img, _area = capture(int(self.cfg["monitor"]))
+        img, _area = self.grab(int(self.cfg["monitor"]))
         x0, y0, x1, y1 = area_box(img.shape[1], img.shape[0])
         part = img[y0:y1, x0:x1]
         boxes = ocr_boxes(part)
@@ -832,7 +857,7 @@ class App:
 
     def read_exchange(self):
         region = self.cfg.get("region")
-        img, area = capture(int(self.cfg["monitor"]), region)
+        img, area = self.grab(int(self.cfg["monitor"]), region)
         boxes = ocr_boxes(img)
         try:
             pair = parse_exchange(boxes)
@@ -841,7 +866,7 @@ class App:
                 save_debug("exchange", img, boxes, f"no read: {exc}")
                 raise
             # The window moved or the region is off: try the whole screen.
-            img, area = capture(int(self.cfg["monitor"]))
+            img, area = self.grab(int(self.cfg["monitor"]))
             boxes = ocr_boxes(img)
             try:
                 pair = parse_exchange(boxes)
@@ -873,6 +898,7 @@ class App:
 
     def tick_once(self):
         now = time.time()
+        self.update_own_rects()
         while not self.events.empty():
             self.handle(self.events.get(), now)
             if self.closed:
@@ -1185,7 +1211,7 @@ class App:
             half = int(600 * self.scale)
             region = {"left": max(0, pos[0] - half), "top": max(0, pos[1] - half),
                       "width": 2 * half, "height": 2 * half}
-            img, _ = capture(int(self.cfg["monitor"]), region)
+            img, _ = self.grab(int(self.cfg["monitor"]), region)
             cost = cost_from_boxes(ocr_boxes(img))
             if cost:
                 self.events.put(("rt_cost", item, cost))
