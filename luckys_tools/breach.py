@@ -6,11 +6,15 @@ is the word "Hiveblood" with a white number left of its icon. The number is
 read from its white pixels only, so a loot label behind it does not get in
 the way.
 
-One popup stays up for a second or two and is seen on several reads, so a
-value seen again within REPEAT_SECONDS counts once. A read that differs by
-one digit from a recent one is taken as the same popup misread. The total is
-close, not exact: a popup hidden by effects is missed, and two equal pickups
-within a second or two count as one.
+One popup stays up for a second or two and rises in a straight line, so it
+is followed by its place on screen: a reading in the same column, at or
+above where it was last seen, is the same popup. While a popup is on screen
+it is read again as fast as the OCR allows. Once it is gone (not seen for
+GONE_SECONDS) it counts once, with the value best supported by its readings:
+each reading votes with its confidence, and a shorter reading that is part
+of a longer one ("77" inside "771", a digit lost as it faded) backs the
+longer one fully. The total is close, not exact: a popup hidden by effects for its
+whole life is missed.
 """
 
 import re
@@ -19,7 +23,8 @@ import time
 from .core import DATA_DIR, load_json, save_json
 
 BREACH_PATH = DATA_DIR / "breach.json"
-REPEAT_SECONDS = 3.5
+GONE_SECONDS = 1.2        # a popup not seen for this long has faded: count it
+MAX_SECONDS = 6.0         # count a popup after this long even if still "seen"
 # Part of the screen read, as fractions of the game window: the popups rise
 # above the character, who stays in the middle.
 AREA = (0.28, 0.10, 0.72, 0.58)     # left, top, right, bottom
@@ -79,8 +84,8 @@ def white_number(img, x0, y0, x1, y1, h, reader):
     out = np.where(mask[..., None], 235, 25).astype(np.uint8)
     out = np.repeat(out, 3, axis=2)[max(0, ys.min() - m):ys.max() + m + 1,
                                     max(0, xs.min() - m):xs.max() + m + 1]
-    value = reader(out)
-    return value if value and 0 < value < 1_000_000 else None
+    value, conf = reader(out)
+    return (value, conf) if value and 0 < value < 1_000_000 else None
 
 
 def number_area(word):
@@ -94,12 +99,16 @@ def number_area(word):
 def popup_number(img, word, reader):
     """The amount left of one "Hiveblood" word, or None."""
     x0, y0, x1, y1, h = number_area(word)
-    return white_number(img, x0, y0, x1, y1, h, reader)
+    r = white_number(img, x0, y0, x1, y1, h, reader)
+    return r[0] if r else None
 
 
 def read_popups(img, boxes, reader):
-    """[(value, box)] for every Hiveblood popup in an OCR'd image.
+    """Every Hiveblood popup in an OCR'd image, as readings:
+    {"value", "conf", "x", "y", "h"} with x, y the right end and middle of
+    the number (the same point whichever way the popup was found).
 
+    reader(crop) -> (number, confidence), core.read_number_scored in the app.
     Found by the word "Hiveblood", or, when the OCR joined that word to a
     loot label, by a box that is only "+1,158": a plus sign and a number with
     nothing else. Damage numbers have no plus sign, and item text has words.
@@ -108,9 +117,10 @@ def read_popups(img, boxes, reader):
     for word in hiveblood_boxes(boxes):
         a = number_area(word)
         areas.append(a)
-        v = white_number(img, *a, reader)
-        if v:
-            out.append((v, word))
+        r = white_number(img, *a, reader)
+        if r:
+            out.append({"value": r[0], "conf": r[1], "x": a[2], "y": (a[1] + a[3]) / 2,
+                        "h": a[4]})
     for b in boxes:
         if not PLUS_RE.match(b["text"].replace(" ", "")):
             continue
@@ -118,19 +128,68 @@ def read_popups(img, boxes, reader):
         if any(a[0] - a[4] <= cx <= a[2] + a[4] and a[1] <= cy <= a[3] for a in areas):
             continue                       # already read through its "Hiveblood" word
         h = max(8, b["y1"] - b["y0"])
-        v = white_number(img, b["x0"] - 0.3 * h, b["y0"] - 0.3 * h, b["x1"] + 0.3 * h,
+        r = white_number(img, b["x0"] - 0.3 * h, b["y0"] - 0.3 * h, b["x1"] + 0.3 * h,
                          b["y1"] + 0.3 * h, h, reader)
-        if v:
-            out.append((v, b))
+        if r:
+            out.append({"value": r[0], "conf": r[1], "x": b["x1"], "y": cy, "h": h})
     return out
 
 
-def same_popup(a, b):
-    """Equal, or one digit misread (same length, one place different)."""
-    if a == b:
-        return True
+def related(a, b):
+    """Could two readings be the same number? Equal, one digit different, or
+    one is part of the other (digits lost at an edge or as it faded)."""
     sa, sb = str(a), str(b)
-    return len(sa) == len(sb) and sum(x != y for x, y in zip(sa, sb)) == 1
+    if sa == sb or sa in sb or sb in sa:
+        return True
+    if len(sa) == len(sb):
+        return sum(x != y for x, y in zip(sa, sb)) == 1
+    return False
+
+
+same_popup = related
+
+
+def best_value(reads):
+    """The value a popup's readings [(value, conf)] support best.
+
+    Each reading votes with its confidence for every value it fits: itself,
+    and any longer reading it is part of ("77" fits "771"), since a fading or
+    covered popup loses digits but never gains them. So the full number wins
+    over its fragments, and a wrong digit loses to readings that agree. Ties
+    go to the longer number.
+    """
+    support = {}
+    for v, _c in reads:
+        if v in support:
+            continue
+        sv = str(v)
+        support[v] = sum(c for w, c in reads if str(w) in sv)
+    return max(support, key=lambda v: (round(support[v], 6), len(str(v))))
+
+
+class Popup:
+    """One popup followed across reads."""
+
+    def __init__(self, r, now):
+        self.x, self.y, self.h = r.get("x"), r.get("y"), r.get("h") or 20
+        self.first = self.last = now
+        self.reads = [(r["value"], r.get("conf", 0.5))]
+
+    def takes(self, r, now):
+        if now - self.last > GONE_SECONDS:
+            return False
+        if self.x is None or r.get("x") is None:
+            return any(related(r["value"], v) for v, _c in self.reads)
+        h = max(self.h, r.get("h") or 20)
+        # same column; it rises, so not lower than last seen (a new popup at the
+        # same spot starts below the old one)
+        return abs(r["x"] - self.x) <= 1.5 * h and self.y - 12 * h <= r["y"] <= self.y + 0.6 * h
+
+    def add(self, r, now):
+        self.x = r.get("x", self.x)
+        self.y = r.get("y", self.y)
+        self.last = now
+        self.reads.append((r["value"], r.get("conf", 0.5)))
 
 
 class BreachState:
@@ -149,8 +208,8 @@ class BreachState:
         self.run_start = None
         self.run_count = 0
         self.last_found = 0.0
-        self.recent = []          # [(value, last seen)] popups still on screen
-        self.reads = []           # [(time, texts seen, values counted)] for the debug window
+        self.open = []            # Popups still on screen, counted once they fade
+        self.reads = []           # [(time, texts, [(value, conf)], counted)] for the debug window
         self.error = None
 
     def save(self):
@@ -163,12 +222,14 @@ class BreachState:
 
     def set_auto(self, on, now=None):
         now = time.time() if now is None else now
+        if not on:
+            self.settle(now, force=True)
         self.auto = on
         self.error = None
         if on:
             self.run_total, self.run_count, self.run_start = 0, 0, now
             self.last_found = now
-            self.recent = []
+            self.open = []
 
     def reset(self, now=None):
         """New session: totals back to zero (a run in progress starts over too)."""
@@ -176,35 +237,55 @@ class BreachState:
         self.session_total, self.session_start, self.pickups = 0, now, []
         self.run_total, self.run_count = 0, 0
         self.run_start = now if self.auto else None
-        self.recent = []
+        self.open = []
         self.save()
 
     def auto_expired(self, now):
         minutes = float(self.cfg.get("breach_off_minutes") or 0)
         return self.auto and minutes > 0 and now - self.last_found > minutes * 60
 
-    def add(self, values, now, texts=()):
-        """Count the popups read at `now`. Returns the values that were new."""
-        self.recent = [(v, t) for v, t in self.recent if now - t <= REPEAT_SECONDS]
-        new = []
-        for v in values:
-            hit = next((i for i, (r, _t) in enumerate(self.recent) if same_popup(v, r)), None)
-            if hit is not None:
-                self.recent[hit] = (self.recent[hit][0], now)
-                continue
-            self.recent.append((v, now))
-            new.append(v)
-        if new:
+    def add(self, readings, now, texts=()):
+        """Take the popups read at `now` (from read_popups, or bare values).
+        Nothing is counted yet: see settle(). Returns the values counted by
+        popups that faded before this read."""
+        readings = [r if isinstance(r, dict) else {"value": r, "conf": 0.5} for r in readings]
+        counted = self.settle(now)
+        for r in readings:
+            hits = [p for p in self.open if p.takes(r, now)]
+            if hits:
+                p = min(hits, key=lambda p: abs((p.y or 0) - (r.get("y") or 0)))
+                p.add(r, now)
+            else:
+                self.open.append(Popup(r, now))
+        if readings:
             self.last_found = now
-            for v in new:
-                self.run_total += v
-                self.run_count += 1
-                self.session_total += v
-                self.pickups.append([round(now, 1), v])
-            self.save()
-        if texts or values:
-            self.reads = (self.reads + [(now, list(texts), new)])[-40:]
-        return new
+        if texts or readings or counted:
+            self.reads = (self.reads + [(now, list(texts),
+                                         [(r["value"], round(r.get("conf", 0), 2))
+                                          for r in readings], counted)])[-40:]
+        return counted
+
+    def settle(self, now, force=False):
+        """Count the popups that faded (or all with force). Returns their values."""
+        done = [p for p in self.open if force or now - p.last > GONE_SECONDS
+                or now - p.first > MAX_SECONDS]
+        if not done:
+            return []
+        self.open = [p for p in self.open if p not in done]
+        counted = []
+        for p in done:
+            v = best_value(p.reads)
+            counted.append(v)
+            self.run_total += v
+            self.run_count += 1
+            self.session_total += v
+            self.pickups.append([round(p.first, 1), v])
+        self.save()
+        return counted
+
+    def waiting(self):
+        """True while a popup is on screen: read again right away."""
+        return bool(self.open)
 
     def per_hour(self, now):
         if not self.run_start or now - self.run_start < 60:

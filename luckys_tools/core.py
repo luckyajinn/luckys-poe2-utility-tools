@@ -404,15 +404,26 @@ def read_number(crop, light=170):
     three times ("5" becomes "555") and the answer must split into three
     equal parts. That also throws out misreads.
     """
+    return read_number_scored(crop, light)[0]
+
+
+def read_number_scored(crop, light=170):
+    """(number, confidence 0..1) for light text on a small crop, or (None, 0).
+
+    The crop is read three ways (once, three times and five times side by
+    side); each reading that splits evenly is a vote. Confidence is the OCR
+    score of the agreeing votes, summed and divided by the three tries, so
+    three sure agreeing readings give about 1 and a lone shaky one far less.
+    """
     import numpy as np
     crop = np.ascontiguousarray(np.asarray(crop)[..., :3], dtype=np.uint8)
     box = glyph_box(crop, light)
     if box is None:
-        return None
+        return None, 0.0
     y0, y1, x0, x1 = box
     h = y1 - y0
     if h < 4:
-        return None
+        return None, 0.0
     m = max(2, h // 3)
     t = crop[max(0, y0 - m):y1 + m, max(0, x0 - m):x1 + m]
     scale = max(1.0, 48 / t.shape[0])
@@ -424,7 +435,7 @@ def read_number(crop, light=170):
     # Several readings that must agree. A lone digit is only read reliably
     # when repeated, a long number also reads fine on its own.
     tries = (([pad, t, pad], 1), ([t, gap, t, gap, t], 3), ([t] * 5, 5))
-    votes = {}
+    votes, scores = {}, {}
     for copies, parts in tries:
         img = np.ascontiguousarray(np.hstack(copies))
         with _ocr_lock:
@@ -434,13 +445,22 @@ def read_number(crop, light=170):
         if n and n % parts == 0 and text == text[:n // parts] * parts:
             v = int(text[:n // parts])
             votes[v] = votes.get(v, 0) + 1
+            try:
+                sc = float(out[0][1])
+            except (TypeError, ValueError, IndexError):
+                sc = 0.5
+            scores[v] = scores.get(v, 0.0) + max(0.0, min(1.0, sc))
     if not votes:
-        return None
+        return None, 0.0
     best = max(votes.values())
     winners = [v for v, c in votes.items() if c == best]
     if len(winners) == 1:
-        return winners[0]
-    return None if best == 1 and len(votes) > 1 and len(winners) > 2 else min(winners, key=lambda v: len(str(v)))
+        v = winners[0]
+    elif best == 1 and len(votes) > 1 and len(winners) > 2:
+        return None, 0.0
+    else:
+        v = min(winners, key=lambda w: len(str(w)))
+    return v, scores[v] / len(tries)
 
 
 def norm(text):

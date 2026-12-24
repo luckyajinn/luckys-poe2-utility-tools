@@ -41,13 +41,13 @@ def test_breach(folder):
     from pathlib import Path
     import numpy as np
     from .breach import read_popups
-    from .core import load_image, ocr_boxes, read_number
+    from .core import load_image, ocr_boxes, read_number_scored
     bad = 0
     files = sorted(Path(folder).glob("hiveblood_*.png"))
     for f in files:
         want = int(f.stem.split("_")[1])
         img = np.asarray(load_image(str(f)))[..., :3]
-        got = [v for v, _w in read_popups(img, ocr_boxes(img), read_number)]
+        got = [r["value"] for r in read_popups(img, ocr_boxes(img), read_number_scored)]
         bad += got != [want]
         print(f"{f.name}: want {want}, got {got}")
     print(f"{len(files) - bad} of {len(files)} right")

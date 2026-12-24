@@ -8,6 +8,13 @@
   Logbook keys do nothing; a short note says which tile to click. Price
   check works whenever the window is shown. The selected tile's name and key
   are green.
+- Fixed: Breach tracking could count one popup twice when a read missed a
+  digit (771 read as 77, then right: counted 848). A popup is now followed by
+  its place on screen while it rises, read again right away while it is up,
+  and counted once when it fades, with the number its readings support
+  best. Each reading has a confidence; a fragment like 77 backs the full 771
+  instead of counting on its own. The debug window shows every reading with
+  its confidence.
 - Breach tracking on F10 works without sharing worries: F10 logs orders when
   Exchange is selected and toggles tracking when Breach is selected.
 

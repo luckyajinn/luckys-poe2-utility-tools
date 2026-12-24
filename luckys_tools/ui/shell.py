@@ -779,18 +779,18 @@ class App:
 
     def read_breach(self):
         """One look at the area above the character for Hiveblood popups.
-        Returns ([values], [texts seen near them])."""
+        Returns ([readings], [texts seen near them])."""
         from ..breach import area_box, hiveblood_boxes, read_popups
-        from ..core import read_number
+        from ..core import read_number_scored
         img, _area = capture(int(self.cfg["monitor"]))
         x0, y0, x1, y1 = area_box(img.shape[1], img.shape[0])
         part = img[y0:y1, x0:x1]
         boxes = ocr_boxes(part)
-        found = read_popups(part, boxes, read_number)
+        found = read_popups(part, boxes, read_number_scored)
         words = hiveblood_boxes(boxes)
         texts = [b["text"] for b in boxes if words and any(
             abs(b["yc"] - w["yc"]) < 2 * (w["y1"] - w["y0"]) for w in words)]
-        return [v for v, _w in found], texts
+        return found, texts
 
     def debug_breach(self, now):
         from ..debuginfo import breach_report
@@ -889,6 +889,9 @@ class App:
         if self.br.auto_expired(now):
             self.br.set_auto(False)
             self.br.error = "Tracking turned off after no Hiveblood for a while."
+        if self.br.open and self.br.settle(now):      # popups that faded: count them
+            self.touch("br", now)
+            self.debug_breach(now)
         if self.br.auto and not self.busy and not self.demo and \
                 now - self.last_breach >= float(self.cfg.get("breach_interval_seconds") or 0.5):
             self.last_breach = now
@@ -1044,12 +1047,15 @@ class App:
             self.views["cx"].tab = "trades"
             self.flash("cx", now)
         elif kind == "br_found":
-            values, texts = ev[1], ev[2]
-            if self.br.auto and self.br.add(values, now, texts):
-                self.touch("br", now)
-                self.debug_breach(now)
-            elif texts:
-                self.debug_breach(now)
+            readings, texts = ev[1], ev[2]
+            if self.br.auto:
+                counted = self.br.add(readings, now, texts)
+                if counted:
+                    self.touch("br", now)
+                if counted or texts or readings:
+                    self.debug_breach(now)
+                if self.br.waiting():
+                    self.last_breach = 0.0     # a popup is up: read it again right away
         elif kind == "cx_region":
             self.cfg["region"] = ev[1]
             self.save()

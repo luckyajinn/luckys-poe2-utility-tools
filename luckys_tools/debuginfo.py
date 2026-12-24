@@ -403,11 +403,13 @@ def breach_report(br, now=None):
         return time.strftime("%H:%M:%S", time.localtime(t))
     counted = [row(f"{clock(t)}  +{v:,}") for t, v in reversed(br.pickups[-30:])]
     reads = []
-    for t, texts, new in reversed(br.reads[-25:]):
-        seen = ", ".join(f'"{x}"' for x in texts) or "(no text next to the word)"
-        what = f"counted {', '.join(f'+{v:,}' for v in new)}" if new else \
-            "same popup as an earlier read, or no number found"
-        reads.append(row(f"{clock(t)}  {what}. Text: {seen}", tone=None if new else "dim"))
+    for t, texts, readings, counted in reversed(br.reads[-25:]):
+        seen = ", ".join(f'"{x}"' for x in texts) or "(none)"
+        got = ", ".join(f"{v:,} ({c:.2f})" for v, c in readings) or "no number"
+        what = f"Read {got}."
+        if counted:
+            what += f" Counted {', '.join(f'+{v:,}' for v in counted)} (a popup that faded)."
+        reads.append(row(f"{clock(t)}  {what} Text: {seen}", tone=None if counted else "dim"))
     state = "on" if br.auto else "off"
     summary = (f"Tracking {state}. This run +{br.run_total:,} from {br.run_count} pickups; "
                f"session {br.session_total:,}.")
@@ -415,8 +417,9 @@ def breach_report(br, now=None):
         section("BREACH-COUNTED", f"Counted ({len(br.pickups)} this session)",
                 "Each popup counted once. Newest first, last 30.", counted),
         section("BREACH-READS", f"Reads with Hiveblood on screen ({len(br.reads)})",
-                "Every read that saw the word Hiveblood, and what it did with it. A popup "
-                "is seen on several reads; only the first counts.", reads),
+                "Each read, with every number found and its confidence (0 to 1). A popup "
+                "is read several times while it rises and counts once when it fades, with "
+                "the number its readings support best.", reads),
         section("BREACH-AREA", "Area read",
                 "The middle of the game window, around your character: 28% to 72% across, "
                 "10% to 58% down. Popups outside it are not seen.",

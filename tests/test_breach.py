@@ -5,6 +5,10 @@ from pathlib import Path
 from luckys_tools import breach
 
 
+def r(value, conf=0.8, x=600, y=300, h=20):
+    return {"value": value, "conf": conf, "x": x, "y": y, "h": h}
+
+
 class BreachTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -15,46 +19,81 @@ class BreachTests(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def test_one_popup_seen_on_several_reads_counts_once(self):
-        for t in (1, 1.5, 2, 2.5):
-            self.br.add([1402], t)
+    def rise(self, values, start=1.0, x=600):
+        """One popup rising 15 px per read, read every 0.4 s, then gone."""
+        for i, v in enumerate(values):
+            val, conf = v if isinstance(v, tuple) else (v, 0.8)
+            self.br.add([r(val, conf, x=x, y=300 - 15 * i)], start + 0.4 * i)
+        return start + 0.4 * len(values)
+
+    def test_one_popup_counts_once_when_it_fades(self):
+        end = self.rise([1402, 1402, 1402, 1402])
+        self.assertEqual(self.br.run_total, 0)            # still on screen
+        self.br.settle(end + breach.GONE_SECONDS + 0.1)
         self.assertEqual((self.br.run_total, self.br.run_count), (1402, 1))
 
-    def test_a_misread_digit_is_the_same_popup(self):
-        self.br.add([1402], 1)
-        self.br.add([1462], 1.5)
+    def test_a_lost_digit_is_the_same_popup_and_the_full_number_wins(self):
+        # the reported case: 771 first read as 77, then right
+        end = self.rise([(77, 0.6), (771, 0.7), (771, 0.8)])
+        self.br.settle(end + 2)
+        self.assertEqual((self.br.run_total, self.br.run_count), (771, 1))
+
+    def test_a_partial_reading_backs_the_longer_number(self):
+        end = self.rise([(77, 0.7), (771, 0.6)])
+        self.br.settle(end + 2)
+        self.assertEqual(self.br.run_total, 771)
+
+    def test_a_misread_digit_loses_to_the_majority(self):
+        end = self.rise([(1462, 0.5), (1402, 0.8), (1402, 0.8)])
+        self.br.settle(end + 2)
         self.assertEqual(self.br.run_total, 1402)
 
+    def test_a_new_popup_below_the_old_one_is_new(self):
+        self.br.add([r(880, y=250)], 1)
+        self.br.add([r(880, y=235), r(880, y=320)], 1.4)   # same spot, new one starts lower
+        self.br.settle(5)
+        self.assertEqual((self.br.run_total, self.br.run_count), (1760, 2))
+
+    def test_two_popups_side_by_side(self):
+        self.br.add([r(1402, x=500), r(640, x=900)], 1)
+        self.br.add([r(1402, x=500, y=285), r(640, x=900, y=285)], 1.4)
+        self.br.settle(5)
+        self.assertEqual((self.br.run_total, self.br.run_count), (2042, 2))
+
     def test_the_same_amount_later_is_a_new_pickup(self):
-        self.br.add([880], 1)
-        self.br.add([880], 1 + breach.REPEAT_SECONDS + 1)
+        end = self.rise([880, 880])
+        self.br.settle(end + 2)
+        end = self.rise([880, 880], start=end + 3)
+        self.br.settle(end + 2)
         self.assertEqual(self.br.run_total, 1760)
 
-    def test_two_popups_at_once(self):
-        self.br.add([1402, 640], 1)
-        self.br.add([1402, 640, 2215], 1.5)
-        self.assertEqual((self.br.run_total, self.br.run_count), (4257, 3))
+    def test_turning_off_counts_what_is_still_on_screen(self):
+        self.br.add([r(500)], 1)
+        self.br.set_auto(False, 1.1)
+        self.assertEqual(self.br.run_total, 500)
 
     def test_session_survives_a_restart_and_resets(self):
-        self.br.add([1000], 1)
+        self.br.add([r(1000)], 1)
+        self.br.settle(5)
         again = breach.BreachState({}, path=self.br.path)
         self.assertEqual(again.session_total, 1000)
-        again.reset(5)
+        again.reset(6)
         self.assertEqual((again.session_total, again.pickups), (0, []))
 
     def test_turns_itself_off_when_quiet(self):
         self.assertFalse(self.br.auto_expired(9 * 60))
         self.assertTrue(self.br.auto_expired(11 * 60))
 
-    def test_same_popup(self):
-        self.assertTrue(breach.same_popup(1402, 1402))
-        self.assertTrue(breach.same_popup(1402, 1408))
-        self.assertFalse(breach.same_popup(1402, 140))
-        self.assertFalse(breach.same_popup(1402, 2502))
-
-
-if __name__ == "__main__":
-    unittest.main()
+    def test_related_and_best_value(self):
+        self.assertTrue(breach.related(77, 771))
+        self.assertTrue(breach.related(1402, 1408))
+        self.assertFalse(breach.related(1402, 2502))
+        self.assertEqual(breach.best_value([(77, 0.9), (771, 0.6)]), 771)
+        self.assertEqual(breach.best_value([(1462, 0.4), (1402, 0.9)]), 1402)
+        # fragments outnumber the full reading: the full number still wins
+        self.assertEqual(breach.best_value([(11, 0.94)] * 3 + [(1158, 0.6)]), 1158)
+        # a fragment never beats readings that agree with each other
+        self.assertEqual(breach.best_value([(1402, 0.8), (1402, 0.8), (140, 0.9)]), 1402)
 
 
 class KeyTests(unittest.TestCase):
@@ -69,3 +108,7 @@ class KeyTests(unittest.TestCase):
     def test_word_with_a_zero_still_matches(self):
         boxes = [{"text": "Hiveblo0d"}, {"text": "Hiveblood:100,000"}, {"text": "Hive"}]
         self.assertEqual(len(breach.hiveblood_boxes(boxes)), 2)
+
+
+if __name__ == "__main__":
+    unittest.main()

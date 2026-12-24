@@ -209,7 +209,10 @@ def fill_breach(app, now):
     br = app.br
     br.set_auto(True, now - 720)
     for i, v in enumerate((1402, 880, 2215, 640, 1975, 1310)):
-        br.add([v], now - 700 + i * 110, ["+" + f"{v:,}", "Hiveblood"])
+        t = now - 700 + i * 110
+        br.add([{"value": v, "conf": 0.9, "x": 600, "y": 300, "h": 20}], t,
+               ["+" + f"{v:,}", "Hiveblood"])
+        br.settle(t + 2)
     br.last_found = now
     from .debuginfo import breach_report
     app.debug.add(breach_report(br, now))
