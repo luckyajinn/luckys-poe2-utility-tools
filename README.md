@@ -95,8 +95,13 @@ see exactly what it captured.
 | F9 | price check your next Ctrl+C |
 | F10 | Exchange: log filled orders (press again to log the ticked ones) |
 | F11 | Exchange: read the open stash tab |
-| F10 | Breach: Hiveblood tracking on or off (shared with Exchange log: acts on the tool last used) |
+| F10 | Breach: Hiveblood tracking on or off (with Breach selected) |
 | Ctrl+F5 | open or close the debug window (fixed) |
+
+Keys only work while the window is shown (F6 or the tray brings it back),
+and only for the selected tool: click a tile to select it; its name and key
+turn green. With Breach selected, the Exchange and Logbook keys do nothing,
+so tools can share keys (F2, F10) without getting in each other's way.
 
 Every key can be changed in Settings, except Ctrl+F5, which is kept for the
 debug window: it cannot be given to an action, and pressing it never runs F5.
@@ -202,7 +207,7 @@ read.
 
 ## Breach
 
-Press **F10** with the Breach view up (click the BR tile once) when you start a Breach. While tracking is on, the tool reads
+Click the BR tile, then press **F10** when you start a Breach. While tracking is on, the tool reads
 the middle of the screen (around your character) about twice a second and
 adds up the **+1,402 Hiveblood** popups. The BR tile shows this run's total
 and Hiveblood per hour; the flyout shows the session total and the last

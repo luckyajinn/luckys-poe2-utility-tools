@@ -452,8 +452,6 @@ class Settings:
                     "flyout_fold_seconds", int, 0, 600)
         self.toggle("Open the flyout when a read key is pressed",
                     "Shows the tool's full answer after each read.", "open_flyout_on_read")
-        self.toggle("Show the window when a read key is pressed",
-                    "Brings the dock back if it was hidden.", "show_on_read")
         self.toggle("Start hidden",
                     f"Show it with {hotkey_label(app.cfg['hotkeys']['app_toggle'])}.",
                     "start_hidden")

@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.6.2
+- Keys only act while the window is shown: with it hidden (F6 or the tray),
+  every key but show/hide is ignored. Read keys no longer bring the window
+  back; that setting is gone.
+- Keys only act for the selected tool. With Breach selected, Exchange and
+  Logbook keys do nothing; a short note says which tile to click. Price
+  check works whenever the window is shown. The selected tile's name and key
+  are green.
+- Breach tracking on F10 works without sharing worries: F10 logs orders when
+  Exchange is selected and toggles tracking when Breach is selected.
+
 ## 1.6.1
 - Breach tracking moved from F12 (also Steam's screenshot key) to F10. F10
   is shared with Exchange: log filled orders and acts on the tool you used

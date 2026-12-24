@@ -485,6 +485,10 @@ class App:
         action = resolve_hotkey(self.live_hotkeys(), key, self.view)
         if not action or self.rebinding:
             return
+        if not self.key_allowed(action):
+            if not self.hidden:
+                self.events.put(("key_blocked", action))
+            return
         if action != "lb_read":
             self.events.put(action)
             return
@@ -496,6 +500,18 @@ class App:
                 img = exc
             self.events.put(("shot", action, img))
         threading.Thread(target=grab, daemon=True).start()
+
+    def key_allowed(self, action):
+        """Keys act only while the window is on screen, and a tool's keys only
+        while its tab is the selected one. Show/hide always works, and the
+        price check (no tab of its own) works whenever the window is shown."""
+        if action == "app_toggle":
+            return True
+        if self.hidden:
+            return False
+        if action == "pc_check":
+            return True
+        return action[:2] == self.view
 
     def live_hotkeys(self):
         """Binds in use: the Ritual keys only while the Ritual tool is shown."""
@@ -890,8 +906,6 @@ class App:
 
     def read_key_pressed(self, view):
         """A read key was pressed: show the window and, if wanted, the tool's flyout."""
-        if self.cfg.get("show_on_read", True):
-            self.unhide()
         if view in TOOLS:
             self.show(view)
         if self.cfg.get("open_flyout_on_read", True):
@@ -900,6 +914,8 @@ class App:
     def handle(self, ev, now):
         if isinstance(ev, str):                       # a hotkey
             if self.rebinding:
+                return
+            if ev != "debug" and not self.key_allowed(ev):
                 return
             if ev == "debug":
                 self.toggle_debug()
@@ -949,6 +965,15 @@ class App:
                 self.start_read(ev)
             return
         kind = ev[0]
+        if kind == "key_blocked":                     # a key for a tab that is not selected
+            view = self.views.get(ev[1][:2])
+            here = self.views.get(self.view)
+            if view and here:
+                key = hotkey_label(self.cfg["hotkeys"][ev[1]])
+                self.say_banner(f"{key} is for {view.title}, and {here.title} is selected. "
+                                f"Click the {view.short} tile to use it.", "dim", 5)
+                self.open_flyout(self.view)
+            return
         if kind == "call":                            # work handed over by a thread
             ev[1]()
             return
@@ -1093,11 +1118,11 @@ class App:
     def welcome(self):
         hk = self.cfg["hotkeys"]
         k = lambda a: hotkey_label(hk[a])
-        self.say_banner(f"Welcome. Each tile is one tool. {k('app_toggle')} shows or hides "
-                        f"this window. {k('cx_read')} reads a Currency Exchange pair, "
-                        f"{k('lb_read')} a logbook, {k('rt_screen')} starts a Ritual screen, "
-                        f"{k('pc_check')} price checks your next Ctrl+C. The gear opens "
-                        f"Settings.", "accent", 90)
+        self.say_banner(f"Welcome. Each tile is one tool: click a tile to select it. Keys "
+                        f"work only for the selected tool and while this window is shown; "
+                        f"{k('app_toggle')} shows or hides it. {k('cx_read')} reads a Currency "
+                        f"Exchange pair, {k('lb_read')} a logbook, {k('br_auto')} with Breach "
+                        f"selected tracks Hiveblood. The gear opens Settings.", "accent", 90)
         self.open_flyout()
 
     def start_price_check(self, now):

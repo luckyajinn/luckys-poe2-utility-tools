@@ -68,6 +68,7 @@ class Tile:
                                            else P["faint"])
         state = (info.get("head"), info.get("sub"), edge, head_color, info.get("grade"),
                  info.get("dim_grade"), info.get("bar") is not None, active, flashing,
+                 app.view == view.key,
                  hotkey_label(app.cfg["hotkeys"][view.tile_action]))
         if state != self.last:
             self.last = state
@@ -76,6 +77,9 @@ class Tile:
                 w.config(bg=bg)
             self.edge.config(bg=P["text"] if flashing else edge)
             self.key.config(text=state[-1])
+            selected = app.view == view.key          # its keys are the live ones
+            self.name.config(fg=P["accent"] if selected else P["faint"])
+            self.key.config(fg=P["accent"] if selected else P["faint"])
             head = info.get("head", "")
             size = 14 if len(head) <= 6 else (12 if len(head) <= 8 else 10)
             self.head.config(text=head, fg=head_color, font=font(size, "bold"))
