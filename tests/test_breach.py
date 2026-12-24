@@ -55,3 +55,17 @@ class BreachTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class KeyTests(unittest.TestCase):
+    def test_f10_is_shared_by_view_and_has_no_conflict(self):
+        from luckys_tools import core
+        hk = dict(core.DEFAULT_CONFIG["hotkeys"])
+        self.assertEqual(hk["br_auto"], "<f10>")
+        self.assertEqual(core.hotkey_conflicts(hk), {})
+        self.assertEqual(core.resolve_hotkey(hk, "<f10>", "br"), "br_auto")
+        self.assertEqual(core.resolve_hotkey(hk, "<f10>", "cx"), "cx_log")
+
+    def test_word_with_a_zero_still_matches(self):
+        boxes = [{"text": "Hiveblo0d"}, {"text": "Hiveblood:100,000"}, {"text": "Hive"}]
+        self.assertEqual(len(breach.hiveblood_boxes(boxes)), 2)

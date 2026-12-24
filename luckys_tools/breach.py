@@ -31,7 +31,12 @@ def area_box(width, height):
 
 
 def hiveblood_boxes(boxes):
-    return [b for b in boxes if "hiveblood" in re.sub(r"[^a-z]", "", b["text"].lower())]
+    """Boxes holding the word Hiveblood, allowing for a 0 read for an o and
+    the like ("Hiveblo0d")."""
+    def letters(t):
+        t = t.lower().translate(str.maketrans("01|5", "olls"))
+        return re.sub(r"[^a-z]", "", t)
+    return [b for b in boxes if "hiveblood" in letters(b["text"])]
 
 
 PLUS_RE = re.compile(r"^\+\d{1,3}(?:[,.]\d{3})+$|^\+\d{2,6}$")

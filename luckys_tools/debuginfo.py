@@ -19,7 +19,7 @@ TITLES = {
     "exchange": "Exchange pair (F1)",
     "logbook": "Logbook (F4)",
     "trades": "Trade log (F10 twice)",
-    "breach": "Breach (F12)",
+    "breach": "Breach (F10)",
 }
 ACTION_KIND = {"cx_stash": "stash", "cx_log": "orders", "cx_read": "exchange",
                "cx_calibrate": "exchange", "lb_read": "logbook"}

@@ -20,6 +20,7 @@ DEFAULT_CONFIG = {
     # general
     "monitor": 0,                # 0 = automatic: the game's monitor, else the main one
     "monitor_auto_migrated": False,
+    "breach_key_moved": False,    # 1.6.0 used F12, which is also Steam's screenshot key
     "always_on_top": True,
     "opacity": 0.95,
     "expanded": False,
@@ -69,7 +70,7 @@ DEFAULT_CONFIG = {
         "pc_check": "<f9>",
         "cx_log": "<f10>",
         "cx_stash": "<f11>",
-        "br_auto": "<f12>",
+        "br_auto": "<f10>",      # shared with cx_log: acts on the view on screen
         "br_reset": "<f2>",      # shared: acts on the view on screen
     },
 }
@@ -145,6 +146,10 @@ def load_config():
     cfg["hotkeys"].update({k: v for k, v in hotkeys.items()
                            if k in cfg["hotkeys"] and isinstance(v, str) and v
                            and not is_debug_hotkey(v)})
+    if not cfg.get("breach_key_moved"):
+        if cfg["hotkeys"].get("br_auto", "").lower() == "<f12>":
+            cfg["hotkeys"]["br_auto"] = "<f10>"
+        cfg["breach_key_moved"] = True
     if not cfg.get("monitor_auto_migrated"):
         # 1 was the old default and meant "first monitor in the list", which is
         # not always Windows' main display. Move it to automatic once.

@@ -95,7 +95,7 @@ see exactly what it captured.
 | F9 | price check your next Ctrl+C |
 | F10 | Exchange: log filled orders (press again to log the ticked ones) |
 | F11 | Exchange: read the open stash tab |
-| F12 | Breach: Hiveblood tracking on or off |
+| F10 | Breach: Hiveblood tracking on or off (shared with Exchange log: acts on the tool last used) |
 | Ctrl+F5 | open or close the debug window (fixed) |
 
 Every key can be changed in Settings, except Ctrl+F5, which is kept for the
@@ -202,11 +202,11 @@ read.
 
 ## Breach
 
-Press **F12** when you start a Breach. While tracking is on, the tool reads
+Press **F10** with the Breach view up (click the BR tile once) when you start a Breach. While tracking is on, the tool reads
 the middle of the screen (around your character) about twice a second and
 adds up the **+1,402 Hiveblood** popups. The BR tile shows this run's total
 and Hiveblood per hour; the flyout shows the session total and the last
-pickups. Press F12 again to stop; it also stops by itself after 10 minutes
+pickups. Press F10 again to stop; it also stops by itself after 10 minutes
 with no Hiveblood. **F2** on the Breach view starts a new session.
 
 The total is close, not exact. A popup seen on several reads counts once,

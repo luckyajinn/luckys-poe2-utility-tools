@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.6.1
+- Breach tracking moved from F12 (also Steam's screenshot key) to F10. F10
+  is shared with Exchange: log filled orders and acts on the tool you used
+  last: click the BR tile once, then F10 starts and stops tracking. Installs
+  that still had F12 are moved over once; a key you picked yourself stays.
+- Breach: the word Hiveblood also matches when the OCR reads an o as 0.
+
 ## 1.6.0
 - Breach tracking (F12): counts the Hiveblood you pick up from the
   "+1,402 Hiveblood" popups above your character, for this run (since you
