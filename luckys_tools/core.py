@@ -43,6 +43,9 @@ DEFAULT_CONFIG = {
     # logbook
     "auto_interval_seconds": 1.5,
     "auto_off_minutes": 5,
+    # breach: Hiveblood popups
+    "breach_interval_seconds": 0.5,
+    "breach_off_minutes": 10,
     # ritual
     "league": "",                # empty: the current league from poe.ninja
     "buy_min_div": 1.0,          # favours worth at least this are marked BUY
@@ -66,6 +69,8 @@ DEFAULT_CONFIG = {
         "pc_check": "<f9>",
         "cx_log": "<f10>",
         "cx_stash": "<f11>",
+        "br_auto": "<f12>",
+        "br_reset": "<f2>",      # shared: acts on the view on screen
     },
 }
 
@@ -82,6 +87,8 @@ HOTKEY_LABELS = {
     "pc_check": "Price check the next Ctrl+C",
     "cx_log": "Exchange: log filled orders",
     "cx_stash": "Exchange: read a stash tab",
+    "br_auto": "Breach: track Hiveblood on/off",
+    "br_reset": "Breach: new session",
 }
 
 

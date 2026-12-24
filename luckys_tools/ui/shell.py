@@ -16,6 +16,7 @@ from .. import __version__
 from ..core import (DATA_DIR, DEBUG_HOTKEY, capture, clipboard_seq, cursor_pos, hotkey_label, is_windows,
                     ocr_boxes, resolve_hotkey, save_config)
 from ..exchange import ExchangeState, RateHistory, parse_exchange, region_from_boxes
+from ..breach import BreachState
 from ..logbook import LogbookState, parse_panel
 from ..ritual import Prices, RitualState, cost_from_boxes, parse_item_text
 from ..stash import Holdings
@@ -24,10 +25,11 @@ from . import theme
 from .dock import Dock
 from .flyout import Flyout
 from .theme import P
-from .views import ExchangeView, LogbookView, PriceView, RitualView
+from .views import BreachView, ExchangeView, LogbookView, PriceView, RitualView
 from .widgets import div_text, set_icon
 
-TOOLS = ("cx", "lb", "rt")
+TOOLS = ("cx", "lb", "br", "rt")
+AUTO_READS = ("lb_auto_read", "br_read")      # repeat on their own; never queued
 
 
 def exclude_from_capture(window, on=True):
@@ -68,6 +70,9 @@ class App:
         self.demo = demo
         self.cx = ExchangeState(cfg, None if demo else RateHistory())
         self.lb = LogbookState(cfg, rumours)
+        self.br = BreachState(cfg, None if not demo else __import__("pathlib").Path(
+            __import__("tempfile").mkdtemp(prefix="luckys_demo_")) / "breach.json")
+        self.last_breach = 0.0
         self.prices = Prices(cfg)
         self.rt = RitualState(cfg, self.prices)
         if demo:
@@ -118,7 +123,7 @@ class App:
         self._drag = None
         self.drag_moved = False
 
-        self.views = {"cx": ExchangeView(self), "lb": LogbookView(self),
+        self.views = {"cx": ExchangeView(self), "lb": LogbookView(self), "br": BreachView(self),
                       "rt": RitualView(self), "pc": PriceView(self)}
         self.price = self.views["pc"]
 
@@ -209,7 +214,8 @@ class App:
         self.set_error(f"Internal error, see data/error.log: {val}")
 
     def set_error(self, msg):
-        {"cx": self.cx, "lb": self.lb, "rt": self.rt}.get(self.view, self.cx).error = msg
+        {"cx": self.cx, "lb": self.lb, "br": self.br, "rt": self.rt}.get(
+            self.view, self.cx).error = msg
 
     def apply_window_settings(self):
         self.root.attributes("-topmost", bool(self.cfg["always_on_top"]))
@@ -355,7 +361,7 @@ class App:
         secs = self.fold_seconds()
         if not self.fly_open or self.hold_open or secs <= 0 or now < self.fold_at:
             return
-        busy = (self.busy == self.active and self.busy_action != "lb_auto_read") \
+        busy = (self.busy == self.active and self.busy_action not in AUTO_READS) \
             or any(action[:2] == self.active for action, _ in self.jobs)
         if busy or now < self.banner_until or self.pointer_inside() or self.price.armed(now):
             self.fold_at = now + 1.0         # look again in a second
@@ -591,14 +597,14 @@ class App:
 
     def start_read(self, action, img=None):
         if self.busy:
-            if action == "lb_auto_read":
+            if action in AUTO_READS:
                 return
             if img is None and any(a == action for a, _ in self.jobs):
                 return                 # already waiting
             if len(self.jobs) < 10:
                 self.jobs.append((action, img))
             return
-        self.busy = "cx" if action.startswith("cx") else "lb"
+        self.busy = action[:2] if action[:2] in ("cx", "br") else "lb"
         self.busy_action = action
         threading.Thread(target=self.worker, args=(action, img), daemon=True).start()
 
@@ -619,6 +625,8 @@ class App:
                 self.events.put(("cx_orders",) + self.read_orders())
             elif action == "cx_stash":
                 self.events.put(("cx_stash", self.read_stash_tab()))
+            elif action == "br_read":
+                self.events.put(("br_found",) + self.read_breach())
             else:
                 if isinstance(img, Exception):
                     raise img
@@ -753,6 +761,25 @@ class App:
                              "then press the key again.")
         return res
 
+    def read_breach(self):
+        """One look at the area above the character for Hiveblood popups.
+        Returns ([values], [texts seen near them])."""
+        from ..breach import area_box, hiveblood_boxes, read_popups
+        from ..core import read_number
+        img, _area = capture(int(self.cfg["monitor"]))
+        x0, y0, x1, y1 = area_box(img.shape[1], img.shape[0])
+        part = img[y0:y1, x0:x1]
+        boxes = ocr_boxes(part)
+        found = read_popups(part, boxes, read_number)
+        words = hiveblood_boxes(boxes)
+        texts = [b["text"] for b in boxes if words and any(
+            abs(b["yc"] - w["yc"]) < 2 * (w["y1"] - w["y0"]) for w in words)]
+        return [v for v, _w in found], texts
+
+    def debug_breach(self, now):
+        from ..debuginfo import breach_report
+        self.debug.add(breach_report(self.br, now))
+
     def trade_plans(self, now):
         """[(plan, cycle)] for the suggested runs of the best few loops."""
         out = []
@@ -843,6 +870,14 @@ class App:
             self.last_auto = now
             self.start_read("lb_auto_read")
 
+        if self.br.auto_expired(now):
+            self.br.set_auto(False)
+            self.br.error = "Tracking turned off after no Hiveblood for a while."
+        if self.br.auto and not self.busy and not self.demo and \
+                now - self.last_breach >= float(self.cfg.get("breach_interval_seconds") or 0.5):
+            self.last_breach = now
+            self.start_read("br_read")
+
         self.poll_price_check(now)
         self.poll_ritual(now)
         self.loops = self.cx.loops(now)
@@ -898,6 +933,18 @@ class App:
             elif ev == "lb_auto":
                 self.lb.set_auto(not self.lb.auto)
                 self.lb.error = None
+            elif ev == "br_auto":
+                self.br.set_auto(not self.br.auto, now)
+                self.say_banner("Breach tracking on: Hiveblood popups are counted." if
+                                self.br.auto else f"Breach tracking off. This run: "
+                                f"{self.br.run_total:,} Hiveblood.", "go" if self.br.auto
+                                else "dim", 5)
+                self.flash("br", now)
+                self.debug_breach(now)
+            elif ev == "br_reset":
+                self.br.reset(now)
+                self.say_banner("New Breach session.", "dim", 4)
+                self.debug_breach(now)
             else:
                 self.start_read(ev)
             return
@@ -971,6 +1018,13 @@ class App:
                             "go", 8)
             self.views["cx"].tab = "trades"
             self.flash("cx", now)
+        elif kind == "br_found":
+            values, texts = ev[1], ev[2]
+            if self.br.auto and self.br.add(values, now, texts):
+                self.touch("br", now)
+                self.debug_breach(now)
+            elif texts:
+                self.debug_breach(now)
         elif kind == "cx_region":
             self.cfg["region"] = ev[1]
             self.save()

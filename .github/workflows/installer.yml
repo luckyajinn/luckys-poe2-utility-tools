@@ -50,6 +50,8 @@ jobs:
           & .\python\python.exe -c "import rapidocr_onnxruntime as r; print('rapidocr', r.__file__)"
           & .\python\python.exe -m luckys_tools --test-digits "$env:GITHUB_WORKSPACE\docs\samples\digits"
           if ($LASTEXITCODE -ne 0) { throw "number reading check failed" }
+          & .\python\python.exe -m luckys_tools --test-breach "$env:GITHUB_WORKSPACE\docs\samples\breach"
+          if ($LASTEXITCODE -ne 0) { throw "Hiveblood popup check failed" }
           # Redraws reuse widgets (no black flash) and still look like a fresh build
           & .\python\python.exe -m luckys_tools --test-redraw
           if ($LASTEXITCODE -ne 0) { throw "redraw check failed" }

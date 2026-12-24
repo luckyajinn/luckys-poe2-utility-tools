@@ -66,7 +66,8 @@ class ThinScroll:
 class Settings:
     """Changes apply and save as soon as you make them."""
 
-    TOPICS = ("General", "Exchange", "Logbook", "Ritual", "Hotkeys", "Files", "Updates")
+    TOPICS = ("General", "Exchange", "Logbook", "Breach", "Ritual", "Hotkeys", "Files",
+              "Updates")
 
     def __init__(self, app):
         self.app = app
@@ -102,7 +103,8 @@ class Settings:
         self.header()
         self.rule(body)
         builders = {"General": self.build_general, "Exchange": self.build_exchange,
-                    "Logbook": self.build_logbook, "Ritual": self.build_ritual,
+                    "Logbook": self.build_logbook, "Breach": self.build_breach,
+                    "Ritual": self.build_ritual,
                     "Hotkeys": self.build_hotkeys, "Files": self.build_files,
                     "Updates": self.build_updates}
         topics = [t for t in self.TOPICS if t != "Ritual" or self.app.cfg.get("show_ritual")]
@@ -255,7 +257,11 @@ class Settings:
         ritual = (f"BUY from {num(cfg['buy_min_div'])} div, chase from "
                   f"{num(cfg['chase_min_div'])} div, Tribute OCR "
                   f"{'on' if cfg['ritual_read_cost'] else 'off'}")
+        boff = (f"off after {num(cfg['breach_off_minutes'])} quiet minutes"
+                if cfg["breach_off_minutes"] else "never turns off")
+        breach = f"Read every {num(cfg['breach_interval_seconds'])} s, {boff}"
         return {"General": general, "Exchange": exchange, "Logbook": logbook,
+                "Breach": breach,
                 "Ritual": ritual, "Hotkeys": self.hotkey_summary(hk),
                 "Files": "Edit grades, open data folder, reset position",
                 "Updates": self.update_summary()}
@@ -495,6 +501,13 @@ class Settings:
                     "auto_interval_seconds", float, 0.5, 60)
         self.number("Turn auto read off after", "Idle minutes. 0 never turns it off.",
                     "auto_off_minutes", float, 0, 600)
+
+    def build_breach(self):
+        self.number("Look for Hiveblood every", "Seconds between reads while tracking. "
+                    "Raise it if the game slows down.", "breach_interval_seconds", float,
+                    0.3, 5)
+        self.number("Turn tracking off after", "Minutes with no Hiveblood. 0 never turns "
+                    "it off.", "breach_off_minutes", float, 0, 600)
 
     def build_ritual(self):
         self.number("Mark favours as BUY from", "Divine. Favours worth at least this.",

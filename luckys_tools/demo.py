@@ -4,6 +4,7 @@ Flags: --expanded --logbook --ritual --chase --partial --error --seen --auto
 --settings --price --paper --folded --welcome
 --confirm --run --trades (trade log states)
 --debug (debug window with a sample stash report)
+--breach (Hiveblood tracking with sample pickups)
 """
 
 import time
@@ -40,6 +41,8 @@ def fill(app, argv):
         fill_trades(app, now, argv)
     if "--debug" in argv:
         fill_debug(app, now)
+    if "--breach" in argv:
+        fill_breach(app, now)
 
     lb = app.lb
     books = [
@@ -199,3 +202,15 @@ def fill_debug(app, now):
         img = None
     app.debug.add(stash_report(res, img, now=now))
     app.root.after(300, app.toggle_debug)
+
+
+def fill_breach(app, now):
+    """Tracking on for 12 minutes with a few pickups, shown in the flyout."""
+    br = app.br
+    br.set_auto(True, now - 720)
+    for i, v in enumerate((1402, 880, 2215, 640, 1975, 1310)):
+        br.add([v], now - 700 + i * 110, ["+" + f"{v:,}", "Hiveblood"])
+    br.last_found = now
+    from .debuginfo import breach_report
+    app.debug.add(breach_report(br, now))
+    app.show("br")

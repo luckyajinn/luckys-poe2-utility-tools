@@ -158,7 +158,7 @@ class DebugWindow:
         rep = self.app.debug.get(self.kind)
         if not rep:
             key = {"stash": "cx_stash", "orders": "cx_log", "exchange": "cx_read",
-                   "logbook": "lb_read", "trades": "cx_log"}[self.kind]
+                   "logbook": "lb_read", "trades": "cx_log", "breach": "br_auto"}[self.kind]
             t.insert("end", "Nothing read yet.\n", "summary")
             t.insert("end", f"Press {hotkey_label(self.app.cfg['hotkeys'][key])} in game to "
                             f"make this read. The details show up here.", "why")

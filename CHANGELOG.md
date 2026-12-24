@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.6.0
+- Breach tracking (F12): counts the Hiveblood you pick up from the
+  "+1,402 Hiveblood" popups above your character, for this run (since you
+  turned it on) and this session, with Hiveblood per hour. It reads the middle
+  of the screen about twice a second while on, and turns itself off after 10
+  quiet minutes. A popup seen on several reads counts once. Close, not exact:
+  a popup hidden by effects is missed. F2 on the Breach view starts a new
+  session. Read interval and auto off are in Settings, Breach.
+- Debug window: Breach tab with every popup counted and what each read saw.
+
 ## 1.5.1
 - Stash reader knows this league's items: Bloodvials of Eldra, Komaki,
   Rithva and Sevira, Bloodstone of Sevira, Mark of Silas, the Irons, Golds,

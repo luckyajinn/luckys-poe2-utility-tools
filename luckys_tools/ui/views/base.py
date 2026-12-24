@@ -73,7 +73,7 @@ class View:
 
     def busy_status(self):
         app = self.app
-        if app.busy == self.key and app.busy_action != "lb_auto_read":
+        if app.busy == self.key and app.busy_action not in ("lb_auto_read", "br_read"):
             waiting = f" +{len(app.jobs)}" if app.jobs else ""
             return ("LOADING OCR" if not ocr_ready() else "READING") + waiting, P["wait"]
         return None

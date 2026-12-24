@@ -19,6 +19,7 @@ TITLES = {
     "exchange": "Exchange pair (F1)",
     "logbook": "Logbook (F4)",
     "trades": "Trade log (F10 twice)",
+    "breach": "Breach (F12)",
 }
 ACTION_KIND = {"cx_stash": "stash", "cx_log": "orders", "cx_read": "exchange",
                "cx_calibrate": "exchange", "lb_read": "logbook"}
@@ -389,4 +390,35 @@ def trades_report(book, prices=None, plans=(), now=None):
                 "Only finished runs go into expected vs realized on the Trades tab.", runs),
         section("TRADES-SINGLE", f"Single trades ({len(book.loose)})",
                 "Logged trades that are not part of a run. Shown under Not in a run.", loose),
+    ], now)
+
+
+# ---------------------------------------------------------------- breach
+
+def breach_report(br, now=None):
+    """Hiveblood popups counted, and what each read saw near the word."""
+    now = now or time.time()
+
+    def clock(t):
+        return time.strftime("%H:%M:%S", time.localtime(t))
+    counted = [row(f"{clock(t)}  +{v:,}") for t, v in reversed(br.pickups[-30:])]
+    reads = []
+    for t, texts, new in reversed(br.reads[-25:]):
+        seen = ", ".join(f'"{x}"' for x in texts) or "(no text next to the word)"
+        what = f"counted {', '.join(f'+{v:,}' for v in new)}" if new else \
+            "same popup as an earlier read, or no number found"
+        reads.append(row(f"{clock(t)}  {what}. Text: {seen}", tone=None if new else "dim"))
+    state = "on" if br.auto else "off"
+    summary = (f"Tracking {state}. This run +{br.run_total:,} from {br.run_count} pickups; "
+               f"session {br.session_total:,}.")
+    return report("breach", summary, [
+        section("BREACH-COUNTED", f"Counted ({len(br.pickups)} this session)",
+                "Each popup counted once. Newest first, last 30.", counted),
+        section("BREACH-READS", f"Reads with Hiveblood on screen ({len(br.reads)})",
+                "Every read that saw the word Hiveblood, and what it did with it. A popup "
+                "is seen on several reads; only the first counts.", reads),
+        section("BREACH-AREA", "Area read",
+                "The middle of the game window, around your character: 28% to 72% across, "
+                "10% to 58% down. Popups outside it are not seen.",
+                [row(br.error, tone="wait")] if br.error else []),
     ], now)

@@ -35,6 +35,25 @@ def test_digits(folder):
     return 1 if wrong or read < 0.75 * len(files) else 0
 
 
+def test_breach(folder):
+    """Read hiveblood_<n>.png (a Hiveblood popup, loot labels and all) with
+    this install's OCR. Fails on a wrong or missing amount."""
+    from pathlib import Path
+    import numpy as np
+    from .breach import read_popups
+    from .core import load_image, ocr_boxes, read_number
+    bad = 0
+    files = sorted(Path(folder).glob("hiveblood_*.png"))
+    for f in files:
+        want = int(f.stem.split("_")[1])
+        img = np.asarray(load_image(str(f)))[..., :3]
+        got = [v for v, _w in read_popups(img, ocr_boxes(img), read_number)]
+        bad += got != [want]
+        print(f"{f.name}: want {want}, got {got}")
+    print(f"{len(files) - bad} of {len(files)} right")
+    return 1 if bad or not files else 0
+
+
 def load_launcher():
     """launch.py next to the package, loaded without running it."""
     import importlib.util
@@ -76,6 +95,8 @@ def guard_start():
 def main(argv):
     if len(argv) == 2 and argv[0] == "--test-digits":
         sys.exit(test_digits(argv[1]))
+    if len(argv) == 2 and argv[0] == "--test-breach":
+        sys.exit(test_breach(argv[1]))
     if argv == ["--test-redraw"]:
         from .ui.redraw_check import run
         sys.exit(run())
