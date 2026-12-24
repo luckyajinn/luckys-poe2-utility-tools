@@ -67,6 +67,17 @@ class BreachTests(unittest.TestCase):
         self.br.settle(end + 2)
         self.assertEqual(self.br.run_total, 1760)
 
+    def test_a_lone_digit_is_left_out(self):
+        end = self.rise([(7, 0.9), (7, 0.9)])
+        self.br.settle(end + 2)
+        self.assertEqual((self.br.run_total, self.br.run_count), (0, 0))
+        self.assertEqual(self.br.ignored[-1][1], 7)
+
+    def test_a_lone_digit_still_backs_its_popup(self):
+        end = self.rise([(1, 0.9), (1158, 0.7)])
+        self.br.settle(end + 2)
+        self.assertEqual(self.br.run_total, 1158)
+
     def test_turning_off_counts_what_is_still_on_screen(self):
         self.br.add([r(500)], 1)
         self.br.set_auto(False, 1.1)

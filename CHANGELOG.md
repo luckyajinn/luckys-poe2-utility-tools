@@ -15,6 +15,9 @@
   best. Each reading has a confidence; a fragment like 77 backs the full 771
   instead of counting on its own. The debug window shows every reading with
   its confidence.
+- Fixed: Breach tracking sometimes counted a lone 1 or 7 (most likely gold
+  picked up at the same time). A popup whose best reading is a single digit
+  is left out; it shows under Left out in the debug window.
 - Breach tracking on F10 works without sharing worries: F10 logs orders when
   Exchange is selected and toggles tracking when Breach is selected.
 

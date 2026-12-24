@@ -25,6 +25,7 @@ from .core import DATA_DIR, load_json, save_json
 BREACH_PATH = DATA_DIR / "breach.json"
 GONE_SECONDS = 1.2        # a popup not seen for this long has faded: count it
 MAX_SECONDS = 6.0         # count a popup after this long even if still "seen"
+MIN_VALUE = 10            # Hiveblood comes in hundreds: a lone 1 or 7 is gold or noise
 # Part of the screen read, as fractions of the game window: the popups rise
 # above the character, who stays in the middle.
 AREA = (0.28, 0.10, 0.72, 0.58)     # left, top, right, bottom
@@ -209,6 +210,7 @@ class BreachState:
         self.run_count = 0
         self.last_found = 0.0
         self.open = []            # Popups still on screen, counted once they fade
+        self.ignored = []         # [(time, value)] single digits left out
         self.reads = []           # [(time, texts, [(value, conf)], counted)] for the debug window
         self.error = None
 
@@ -275,12 +277,16 @@ class BreachState:
         counted = []
         for p in done:
             v = best_value(p.reads)
+            if v < MIN_VALUE:
+                self.ignored = (self.ignored + [(round(p.last, 1), v)])[-20:]
+                continue                   # a single digit: another popup's, not Hiveblood
             counted.append(v)
             self.run_total += v
             self.run_count += 1
             self.session_total += v
             self.pickups.append([round(p.first, 1), v])
-        self.save()
+        if counted:
+            self.save()
         return counted
 
     def waiting(self):

@@ -420,6 +420,10 @@ def breach_report(br, now=None):
                 "Each read, with every number found and its confidence (0 to 1). A popup "
                 "is read several times while it rises and counts once when it fades, with "
                 "the number its readings support best.", reads),
+        section("BREACH-IGNORED", f"Left out ({len(br.ignored)})",
+                "Popups whose best reading was a single digit, most likely gold or a bit "
+                "of another popup. Hiveblood comes in hundreds.",
+                [row(f"{clock(t)}  {v}", tone="dim") for t, v in reversed(br.ignored)]),
         section("BREACH-AREA", "Area read",
                 "The middle of the game window, around your character: 28% to 72% across, "
                 "10% to 58% down. Popups outside it are not seen.",
