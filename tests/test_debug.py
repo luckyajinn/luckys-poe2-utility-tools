@@ -97,3 +97,17 @@ class MaskTests(unittest.TestCase):
         self.assertTrue((img[10:20, 10:30] == 0).all())
         self.assertTrue((img[90:100, 190:200] == 0).all())
         self.assertEqual(int((img == 0).all(axis=2).sum()), 20 * 10 + 10 * 10)
+
+
+class BreachReportTests(unittest.TestCase):
+    def test_counted_pickups_are_listed(self):
+        import tempfile
+        from pathlib import Path
+        from luckys_tools import breach
+        br = breach.BreachState({}, path=Path(tempfile.mkdtemp()) / "b.json")
+        br.set_auto(True, 0)
+        br.add([{"value": 713, "conf": 0.98, "x": 1, "y": 1, "h": 20}], 1, ["+713"])
+        br.settle(5)
+        text = debuginfo.report_text(debuginfo.breach_report(br, 6))
+        self.assertIn("[BREACH-COUNTED] Counted (1 this session)\n  ", text)
+        self.assertIn("+713\n", text.split("[BREACH-READS]")[0])

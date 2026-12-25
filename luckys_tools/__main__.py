@@ -47,7 +47,7 @@ def test_breach(folder):
     for f in files:
         want = int(f.stem.split("_")[1])
         img = np.asarray(load_image(str(f)))[..., :3]
-        got = [r["value"] for r in read_popups(img, ocr_boxes(img), read_number_scored)]
+        got = sorted({r["value"] for r in read_popups(img, ocr_boxes(img), read_number_scored)})
         bad += got != [want]
         print(f"{f.name}: want {want}, got {got}")
     print(f"{len(files) - bad} of {len(files)} right")

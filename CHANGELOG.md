@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.6.4
+- Fixed: Breach could count a number with an extra digit (713 read once as
+  7131 beside a gold popup won over three readings of 713). Each reading now
+  votes for the number it read; a shorter reading only backs a longer one a
+  little. The screen OCR's own text of the popup ("+713") counts as one more
+  reading, shown as "screen text" in the debug window.
+- Fixed: the debug window's Breach tab showed "(none)" under Counted since
+  1.6.2 (the counting itself was right).
+
 ## 1.6.3
 - The window can be screenshotted and recorded again, so a problem can be
   reported with a picture. Reads still leave it out: the app blacks out its

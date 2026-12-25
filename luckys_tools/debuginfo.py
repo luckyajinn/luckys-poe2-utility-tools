@@ -403,13 +403,14 @@ def breach_report(br, now=None):
         return time.strftime("%H:%M:%S", time.localtime(t))
     counted = [row(f"{clock(t)}  +{v:,}") for t, v in reversed(br.pickups[-30:])]
     reads = []
-    for t, texts, readings, counted in reversed(br.reads[-25:]):
+    for t, texts, readings, faded in reversed(br.reads[-25:]):
         seen = ", ".join(f'"{x}"' for x in texts) or "(none)"
-        got = ", ".join(f"{v:,} ({c:.2f})" for v, c in readings) or "no number"
+        got = ", ".join(f"{r[0]:,} ({r[1]:.2f}{', screen text' if r[2:] == ('text',) else ''})"
+                        for r in readings) or "no number"
         what = f"Read {got}."
-        if counted:
-            what += f" Counted {', '.join(f'+{v:,}' for v in counted)} (a popup that faded)."
-        reads.append(row(f"{clock(t)}  {what} Text: {seen}", tone=None if counted else "dim"))
+        if faded:
+            what += f" Counted {', '.join(f'+{v:,}' for v in faded)} (a popup that faded)."
+        reads.append(row(f"{clock(t)}  {what} Text: {seen}", tone=None if faded else "dim"))
     state = "on" if br.auto else "off"
     summary = (f"Tracking {state}. This run +{br.run_total:,} from {br.run_count} pickups; "
                f"session {br.session_total:,}.")
@@ -417,9 +418,10 @@ def breach_report(br, now=None):
         section("BREACH-COUNTED", f"Counted ({len(br.pickups)} this session)",
                 "Each popup counted once. Newest first, last 30.", counted),
         section("BREACH-READS", f"Reads with Hiveblood on screen ({len(br.reads)})",
-                "Each read, with every number found and its confidence (0 to 1). A popup "
-                "is read several times while it rises and counts once when it fades, with "
-                "the number its readings support best.", reads),
+                "Each read, with every number found and its confidence (0 to 1): one from "
+                "the popup's white pixels and, when the screen OCR also read it, one from "
+                "its text. A popup counts once when it fades, with the number its readings "
+                "support best.", reads),
         section("BREACH-IGNORED", f"Left out ({len(br.ignored)})",
                 "Popups whose best reading was a single digit, most likely gold or a bit "
                 "of another popup. Hiveblood comes in hundreds.",

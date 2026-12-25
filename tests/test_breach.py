@@ -99,10 +99,13 @@ class BreachTests(unittest.TestCase):
         self.assertTrue(breach.related(77, 771))
         self.assertTrue(breach.related(1402, 1408))
         self.assertFalse(breach.related(1402, 2502))
-        self.assertEqual(breach.best_value([(77, 0.9), (771, 0.6)]), 771)
+        self.assertEqual(breach.best_value([(77, 0.65), (771, 0.6)]), 771)   # close call
         self.assertEqual(breach.best_value([(1462, 0.4), (1402, 0.9)]), 1402)
-        # fragments outnumber the full reading: the full number still wins
-        self.assertEqual(breach.best_value([(11, 0.94)] * 3 + [(1158, 0.6)]), 1158)
+        # the reported case: one stray extra digit loses to readings that agree
+        self.assertEqual(breach.best_value([(713, 0.98), (7131, 0.91), (713, 0.98),
+                                            (713, 0.98)]), 713)
+        # even with the screen text vote missing, two agreeing beat one longer
+        self.assertEqual(breach.best_value([(713, 0.9), (713, 0.9), (7131, 0.95)]), 713)
         # a fragment never beats readings that agree with each other
         self.assertEqual(breach.best_value([(1402, 0.8), (1402, 0.8), (140, 0.9)]), 1402)
 
@@ -123,3 +126,19 @@ class KeyTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TextVoteTests(unittest.TestCase):
+    def test_screen_text_settles_a_digit_added_by_the_pixels(self):
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as d:
+            br = breach.BreachState({}, path=Path(d) / "b.json")
+            br.set_auto(True, 0)
+            # the reported read sequence, with the "+713" text box as a vote each time
+            seq = [(713, 0.98), (7131, 0.91), (713, 0.98), (713, 0.98)]
+            for i, (v, c) in enumerate(seq):
+                br.add([r(v, c, y=300 - 10 * i), dict(r(713, 0.85, y=300 - 10 * i), src="text")],
+                       1 + 0.4 * i)
+            br.settle(9)
+            self.assertEqual((br.run_total, br.run_count), (713, 1))

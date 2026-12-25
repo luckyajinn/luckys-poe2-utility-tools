@@ -11,9 +11,9 @@ is followed by its place on screen: a reading in the same column, at or
 above where it was last seen, is the same popup. While a popup is on screen
 it is read again as fast as the OCR allows. Once it is gone (not seen for
 GONE_SECONDS) it counts once, with the value best supported by its readings:
-each reading votes with its confidence, and a shorter reading that is part
-of a longer one ("77" inside "771", a digit lost as it faded) backs the
-longer one fully. The total is close, not exact: a popup hidden by effects for its
+each reading votes with its confidence for the number it read (the screen
+OCR's own text, like "+713", is one more reading), and a shorter reading
+that is part of a longer one ("77" inside "771") backs it a little. The total is close, not exact: a popup hidden by effects for its
 whole life is missed.
 """
 
@@ -25,6 +25,8 @@ from .core import DATA_DIR, load_json, save_json
 BREACH_PATH = DATA_DIR / "breach.json"
 GONE_SECONDS = 1.2        # a popup not seen for this long has faded: count it
 MAX_SECONDS = 6.0         # count a popup after this long even if still "seen"
+TEXT_CONF = 0.85          # weight of the screen OCR's own text ("+713") as a reading
+PART_WEIGHT = 0.25        # a fragment ("77") backs a longer reading ("771") this much
 MIN_VALUE = 10            # Hiveblood comes in hundreds: a lone 1 or 7 is gold or noise
 # Part of the screen read, as fractions of the game window: the popups rise
 # above the character, who stays in the middle.
@@ -115,24 +117,37 @@ def read_popups(img, boxes, reader):
     nothing else. Damage numbers have no plus sign, and item text has words.
     """
     out, areas = [], []
+    plus = [b for b in boxes if PLUS_RE.match(b["text"].replace(" ", ""))]
+
+    def in_area(b, a):
+        return a[0] - a[4] <= b["xc"] <= a[2] + a[4] and a[1] <= b["yc"] <= a[3]
+
+    def text_reading(b, x, y, h):
+        # the screen OCR read the number too ("+713"): a second, independent reading
+        v = int(re.sub(r"[^0-9]", "", b["text"]))
+        return {"value": v, "conf": TEXT_CONF, "x": x, "y": y, "h": h, "src": "text"}
+
     for word in hiveblood_boxes(boxes):
         a = number_area(word)
         areas.append(a)
+        x, y = a[2], (a[1] + a[3]) / 2
         r = white_number(img, *a, reader)
         if r:
-            out.append({"value": r[0], "conf": r[1], "x": a[2], "y": (a[1] + a[3]) / 2,
-                        "h": a[4]})
-    for b in boxes:
-        if not PLUS_RE.match(b["text"].replace(" ", "")):
-            continue
-        cx, cy = b["xc"], b["yc"]
-        if any(a[0] - a[4] <= cx <= a[2] + a[4] and a[1] <= cy <= a[3] for a in areas):
+            out.append({"value": r[0], "conf": r[1], "x": x, "y": y, "h": a[4], "src": "pixels"})
+        for b in plus:
+            if in_area(b, a):
+                out.append(text_reading(b, x, y, a[4]))
+                break
+    for b in plus:
+        if any(in_area(b, a) for a in areas):
             continue                       # already read through its "Hiveblood" word
         h = max(8, b["y1"] - b["y0"])
         r = white_number(img, b["x0"] - 0.3 * h, b["y0"] - 0.3 * h, b["x1"] + 0.3 * h,
                          b["y1"] + 0.3 * h, h, reader)
         if r:
-            out.append({"value": r[0], "conf": r[1], "x": b["x1"], "y": cy, "h": h})
+            out.append({"value": r[0], "conf": r[1], "x": b["x1"], "y": b["yc"], "h": h,
+                        "src": "pixels"})
+            out.append(text_reading(b, b["x1"], b["yc"], h))
     return out
 
 
@@ -153,18 +168,20 @@ same_popup = related
 def best_value(reads):
     """The value a popup's readings [(value, conf)] support best.
 
-    Each reading votes with its confidence for every value it fits: itself,
-    and any longer reading it is part of ("77" fits "771"), since a fading or
-    covered popup loses digits but never gains them. So the full number wins
-    over its fragments, and a wrong digit loses to readings that agree. Ties
-    go to the longer number.
+    Each reading votes with its confidence for the number it read. A shorter
+    reading that is part of a longer one ("77" in "771") also backs the
+    longer one a little (PART_WEIGHT), which settles a lone full reading
+    against a lone fragment. It is not enough to outvote readings that agree:
+    digits get lost as a popup fades, but a stray mark can also add one
+    (713 read once as 7131 next to a gold popup). Ties go to the longer number.
     """
     support = {}
     for v, _c in reads:
         if v in support:
             continue
         sv = str(v)
-        support[v] = sum(c for w, c in reads if str(w) in sv)
+        support[v] = sum(c for w, c in reads if w == v) + \
+            PART_WEIGHT * sum(c for w, c in reads if w != v and str(w) in sv)
     return max(support, key=lambda v: (round(support[v], 6), len(str(v))))
 
 
@@ -263,8 +280,9 @@ class BreachState:
             self.last_found = now
         if texts or readings or counted:
             self.reads = (self.reads + [(now, list(texts),
-                                         [(r["value"], round(r.get("conf", 0), 2))
-                                          for r in readings], counted)])[-40:]
+                                         [(r["value"], round(r.get("conf", 0), 2),
+                                           r.get("src", "pixels")) for r in readings],
+                                         counted)])[-40:]
         return counted
 
     def settle(self, now, force=False):
