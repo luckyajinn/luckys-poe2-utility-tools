@@ -142,3 +142,25 @@ class TextVoteTests(unittest.TestCase):
                        1 + 0.4 * i)
             br.settle(9)
             self.assertEqual((br.run_total, br.run_count), (713, 1))
+
+
+class GoldTests(unittest.TestCase):
+    def box(self, text, x, y, w=None, h=24):
+        w = w or 13 * len(text)
+        return {"text": text, "x0": x, "y0": y, "x1": x + w, "y1": y + h,
+                "xc": x + w / 2, "yc": y + h / 2}
+
+    def test_gold_popup_is_not_hiveblood(self):
+        import numpy as np
+        img = np.zeros((400, 900, 3), np.uint8)       # no pixels: only the text votes
+        boxes = [self.box("+1,353", 200, 100), self.box("Hiveblood", 340, 100),
+                 self.box("+4,656", 420, 160), self.box("Goldo.", 510, 160)]
+        got = breach.read_popups(img, boxes, lambda crop: (None, 0))
+        self.assertEqual([g["value"] for g in got], [1353])
+
+    def test_plus_box_alone_still_counts(self):
+        import numpy as np
+        img = np.zeros((400, 900, 3), np.uint8)
+        boxes = [self.box("+1,158", 200, 100), self.box("13X BREACH", 20, 60)]
+        got = breach.read_popups(img, boxes, lambda crop: (None, 0))
+        self.assertEqual([g["value"] for g in got], [1158])

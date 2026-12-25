@@ -115,9 +115,24 @@ def read_popups(img, boxes, reader):
     Found by the word "Hiveblood", or, when the OCR joined that word to a
     loot label, by a box that is only "+1,158": a plus sign and a number with
     nothing else. Damage numbers have no plus sign, and item text has words.
+    Gold pickups look the same ("+4,656 Gold") and are left out by the word
+    Gold beside them.
     """
     out, areas = [], []
-    plus = [b for b in boxes if PLUS_RE.match(b["text"].replace(" ", ""))]
+
+    def gold(b):
+        # "+4,656 Gold": a gold pickup, same look. The word sits right of the number
+        # on the same line (read loosely: "Goldo.", "Gol d").
+        h = max(8, b["y1"] - b["y0"])
+        for c in boxes:
+            if c is b or abs(c["yc"] - b["yc"]) > 0.7 * h:
+                continue
+            if -0.5 * h <= c["x0"] - b["x1"] <= 6 * h and \
+                    "gol" in re.sub(r"[^a-z]", "", c["text"].lower().replace("0", "o")):
+                return True
+        return False
+
+    plus = [b for b in boxes if PLUS_RE.match(b["text"].replace(" ", "")) and not gold(b)]
 
     def in_area(b, a):
         return a[0] - a[4] <= b["xc"] <= a[2] + a[4] and a[1] <= b["yc"] <= a[3]
@@ -134,10 +149,10 @@ def read_popups(img, boxes, reader):
         r = white_number(img, *a, reader)
         if r:
             out.append({"value": r[0], "conf": r[1], "x": x, "y": y, "h": a[4], "src": "pixels"})
-        for b in plus:
-            if in_area(b, a):
-                out.append(text_reading(b, x, y, a[4]))
-                break
+        near = [b for b in plus if in_area(b, a)]
+        if near:                           # the one right before the icon
+            b = min(near, key=lambda b: abs(b["x1"] - a[2]))
+            out.append(text_reading(b, x, y, a[4]))
     for b in plus:
         if any(in_area(b, a) for a in areas):
             continue                       # already read through its "Hiveblood" word
@@ -147,7 +162,7 @@ def read_popups(img, boxes, reader):
         if r:
             out.append({"value": r[0], "conf": r[1], "x": b["x1"], "y": b["yc"], "h": h,
                         "src": "pixels"})
-            out.append(text_reading(b, b["x1"], b["yc"], h))
+        out.append(text_reading(b, b["x1"], b["yc"], h))
     return out
 
 

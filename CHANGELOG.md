@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.6.5
+- Fixed: Breach tracking counted gold pickups ("+4,656 Gold") as Hiveblood.
+  A "+number" with the word Gold beside it is left out, and the screen text
+  read for a Hiveblood popup is the number right before its icon, not a gold
+  popup further left.
+
 ## 1.6.4
 - Fixed: Breach could count a number with an extra digit (713 read once as
   7131 beside a gold popup won over three readings of 713). Each reading now
