@@ -27,6 +27,8 @@ GONE_SECONDS = 1.2        # a popup not seen for this long has faded: count it
 MAX_SECONDS = 6.0         # count a popup after this long even if still "seen"
 TEXT_CONF = 0.85          # weight of the screen OCR's own text ("+713") as a reading
 PART_WEIGHT = 0.25        # a fragment ("77") backs a longer reading ("771") this much
+MIN_SUPPORT = 0.6         # a popup needs this much confidence in total (one shaky read is not enough)
+AGAIN_SECONDS = 4.0       # a popup like one just counted, in the same place, is that one again
 MIN_VALUE = 10            # Hiveblood comes in hundreds: a lone 1 or 7 is gold or noise
 # Part of the screen read, as fractions of the game window: the popups rise
 # above the character, who stays in the middle.
@@ -51,11 +53,12 @@ PLUS_RE = re.compile(r"^\+\d{1,3}(?:[,.]\d{3})+$|^\+\d{2,6}$")
 
 
 def white_number(img, x0, y0, x1, y1, h, reader):
-    """The white number in img[y0:y1, x0:x1], read from its white pixels only.
+    """The white "+number" in img[y0:y1, x0:x1], read from its white pixels.
 
     Only white, unsaturated pixels are kept, so orange or magenta loot labels
     and the red icon drop out. The digits are the tall shapes in the run that
-    ends furthest right; the + sign and the comma are shorter and left out.
+    ends furthest right. A + sign (a shorter, squarish shape) must sit right
+    before them, or it is not a popup amount and None is returned.
     """
     import cv2
     import numpy as np
@@ -81,6 +84,10 @@ def white_number(img, x0, y0, x1, y1, h, reader):
             run.insert(0, p)
         else:
             break
+    first = run[0][0]
+    if not any(0.35 * dh <= p[3] <= 0.85 * dh and 0.35 * dh <= p[2] <= 1.1 * dh
+               and -1 <= first - (p[0] + p[2]) <= dh * 0.9 for p in parts):
+        return None                        # no + sign before the digits
     mask = np.isin(lab, [p[4] for p in run])
     ys, xs = np.where(mask)
     m = max(2, dh // 3)
@@ -112,11 +119,11 @@ def read_popups(img, boxes, reader):
     the number (the same point whichever way the popup was found).
 
     reader(crop) -> (number, confidence), core.read_number_scored in the app.
-    Found by the word "Hiveblood", or, when the OCR joined that word to a
-    loot label, by a box that is only "+1,158": a plus sign and a number with
-    nothing else. Damage numbers have no plus sign, and item text has words.
-    Gold pickups look the same ("+4,656 Gold") and are left out by the word
-    Gold beside them.
+    Only "+number Hiveblood" counts: the word Hiveblood must be found, with a
+    "+number" just left of its icon, read from the pixels (the + sign
+    included) or as screen text ("+713"). A "+number" without the word, a
+    gold pickup for one, is never read. When the OCR joins the word to a loot
+    label that popup is missed rather than guessed.
     """
     out, areas = [], []
 
@@ -143,6 +150,20 @@ def read_popups(img, boxes, reader):
         return {"value": v, "conf": TEXT_CONF, "x": x, "y": y, "h": h, "src": "text"}
 
     for word in hiveblood_boxes(boxes):
+        m = re.search(r"\+\s?(\d{1,3}(?:[,.]\d{3})+|\d{2,6})\D*hive", word["text"], re.I)
+        if m:                              # "+713 Hiveblood" read as one box
+            h = max(8, word["y1"] - word["y0"])
+            frac = m.end(1) / max(1, len(word["text"]))
+            x = word["x0"] + frac * (word["x1"] - word["x0"])
+            v = int(re.sub(r"[^0-9]", "", m.group(1)))
+            out.append({"value": v, "conf": TEXT_CONF, "x": x, "y": word["yc"], "h": h,
+                        "src": "text"})
+            r = white_number(img, word["x0"] - 0.3 * h, word["y0"] - 0.3 * h, x + 0.3 * h,
+                             word["y1"] + 0.3 * h, h, reader)
+            if r:
+                out.append({"value": r[0], "conf": r[1], "x": x, "y": word["yc"], "h": h,
+                            "src": "pixels"})
+            continue
         a = number_area(word)
         areas.append(a)
         x, y = a[2], (a[1] + a[3]) / 2
@@ -153,16 +174,6 @@ def read_popups(img, boxes, reader):
         if near:                           # the one right before the icon
             b = min(near, key=lambda b: abs(b["x1"] - a[2]))
             out.append(text_reading(b, x, y, a[4]))
-    for b in plus:
-        if any(in_area(b, a) for a in areas):
-            continue                       # already read through its "Hiveblood" word
-        h = max(8, b["y1"] - b["y0"])
-        r = white_number(img, b["x0"] - 0.3 * h, b["y0"] - 0.3 * h, b["x1"] + 0.3 * h,
-                         b["y1"] + 0.3 * h, h, reader)
-        if r:
-            out.append({"value": r[0], "conf": r[1], "x": b["x1"], "y": b["yc"], "h": h,
-                        "src": "pixels"})
-        out.append(text_reading(b, b["x1"], b["yc"], h))
     return out
 
 
@@ -190,6 +201,12 @@ def best_value(reads):
     digits get lost as a popup fades, but a stray mark can also add one
     (713 read once as 7131 next to a gold popup). Ties go to the longer number.
     """
+    support = supports(reads)
+    return max(support, key=lambda v: (round(support[v], 6), len(str(v))))
+
+
+def supports(reads):
+    """{value: support} for a popup's readings, as best_value weighs them."""
     support = {}
     for v, _c in reads:
         if v in support:
@@ -197,7 +214,7 @@ def best_value(reads):
         sv = str(v)
         support[v] = sum(c for w, c in reads if w == v) + \
             PART_WEIGHT * sum(c for w, c in reads if w != v and str(w) in sv)
-    return max(support, key=lambda v: (round(support[v], 6), len(str(v))))
+    return support
 
 
 class Popup:
@@ -205,6 +222,7 @@ class Popup:
 
     def __init__(self, r, now):
         self.x, self.y, self.h = r.get("x"), r.get("y"), r.get("h") or 20
+        self.y0 = self.y              # where it was first seen (a new popup starts low)
         self.first = self.last = now
         self.reads = [(r["value"], r.get("conf", 0.5))]
 
@@ -216,7 +234,7 @@ class Popup:
         h = max(self.h, r.get("h") or 20)
         # same column; it rises, so not lower than last seen (a new popup at the
         # same spot starts below the old one)
-        return abs(r["x"] - self.x) <= 1.5 * h and self.y - 12 * h <= r["y"] <= self.y + 0.6 * h
+        return abs(r["x"] - self.x) <= 2.5 * h and self.y - 12 * h <= r["y"] <= self.y + 1.0 * h
 
     def add(self, r, now):
         self.x = r.get("x", self.x)
@@ -242,7 +260,8 @@ class BreachState:
         self.run_count = 0
         self.last_found = 0.0
         self.open = []            # Popups still on screen, counted once they fade
-        self.ignored = []         # [(time, value)] single digits left out
+        self.ignored = []         # [(time, value, why)] popups left out
+        self.closed = []          # [(last seen, value, x, y, h)] popups just counted
         self.reads = []           # [(time, texts, [(value, conf)], counted)] for the debug window
         self.error = None
 
@@ -308,11 +327,23 @@ class BreachState:
             return []
         self.open = [p for p in self.open if p not in done]
         counted = []
-        for p in done:
+        self.closed = [c for c in self.closed if now - c[0] <= AGAIN_SECONDS + MAX_SECONDS]
+        for p in sorted(done, key=lambda p: p.first):
             v = best_value(p.reads)
+            why = None
             if v < MIN_VALUE:
-                self.ignored = (self.ignored + [(round(p.last, 1), v)])[-20:]
-                continue                   # a single digit: another popup's, not Hiveblood
+                why = "a single digit, not Hiveblood"
+            elif supports(p.reads)[v] < MIN_SUPPORT:
+                why = "one weak reading"
+            elif any(p.first - t <= AGAIN_SECONDS and related(v, cv) and
+                     (p.x is None or cx is None or
+                      (abs(p.x - cx) <= 2.5 * max(p.h, ch) and p.y0 <= cy + 0.5 * max(p.h, ch)))
+                     for t, cv, cx, cy, ch in self.closed):
+                why = "the popup just counted, seen again"
+            if why:
+                self.ignored = (self.ignored + [(round(p.last, 1), v, why)])[-20:]
+                continue
+            self.closed.append((p.last, v, p.x, p.y, p.h))
             counted.append(v)
             self.run_total += v
             self.run_count += 1

@@ -214,8 +214,10 @@ and Hiveblood per hour; the flyout shows the session total and the last
 pickups. Press F10 again to stop; it also stops by itself after 10 minutes
 with no Hiveblood. **F2** on the Breach view starts a new session.
 
-The total is close, not exact. A popup seen on several reads counts once,
-even when a loot label sits behind it. A popup covered by effects is missed,
+Only "+number Hiveblood" counts: the word must be found next to the number,
+so gold and other popups are never counted. The total is close, not exact.
+A popup seen on several reads counts once, even when a loot label sits
+behind it. A popup covered by effects is missed,
 and two pickups of the same amount within about three seconds count as one.
 If the game slows down, raise the read interval in Settings, Breach. The
 debug window (Ctrl+F5, Breach tab) lists every popup counted.

@@ -37,21 +37,23 @@ def test_digits(folder):
 
 def test_breach(folder):
     """Read hiveblood_<n>.png (a Hiveblood popup, loot labels and all) with
-    this install's OCR. Fails on a wrong or missing amount."""
+    this install's OCR. Fails on any wrong amount, or if none is read. A
+    popup whose word the OCR joined to a label is missed by design."""
     from pathlib import Path
     import numpy as np
     from .breach import read_popups
     from .core import load_image, ocr_boxes, read_number_scored
-    bad = 0
+    bad = read = 0
     files = sorted(Path(folder).glob("hiveblood_*.png"))
     for f in files:
         want = int(f.stem.split("_")[1])
         img = np.asarray(load_image(str(f)))[..., :3]
         got = sorted({r["value"] for r in read_popups(img, ocr_boxes(img), read_number_scored)})
-        bad += got != [want]
-        print(f"{f.name}: want {want}, got {got}")
-    print(f"{len(files) - bad} of {len(files)} right")
-    return 1 if bad or not files else 0
+        bad += bool(got) and got != [want]
+        read += got == [want]
+        print(f"{f.name}: want {want}, got {got or 'nothing (missed)'}")
+    print(f"{read} of {len(files)} read, {bad} wrong")
+    return 1 if bad or not read else 0
 
 
 def load_launcher():

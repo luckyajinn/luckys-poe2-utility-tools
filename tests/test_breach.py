@@ -158,9 +158,52 @@ class GoldTests(unittest.TestCase):
         got = breach.read_popups(img, boxes, lambda crop: (None, 0))
         self.assertEqual([g["value"] for g in got], [1353])
 
-    def test_plus_box_alone_still_counts(self):
+    def test_plus_number_without_the_word_is_not_counted(self):
         import numpy as np
         img = np.zeros((400, 900, 3), np.uint8)
-        boxes = [self.box("+1,158", 200, 100), self.box("13X BREACH", 20, 60)]
+        boxes = [self.box("+1,158", 200, 100), self.box("13X BREACH", 20, 60),
+                 self.box("+4,656", 420, 160), self.box("Goldo.", 510, 160)]
         got = breach.read_popups(img, boxes, lambda crop: (None, 0))
-        self.assertEqual([g["value"] for g in got], [1158])
+        self.assertEqual(got, [])
+
+    def test_number_and_word_in_one_box(self):
+        import numpy as np
+        img = np.zeros((400, 900, 3), np.uint8)
+        got = breach.read_popups(img, [self.box("+713 Hiveblood", 200, 100)],
+                                 lambda crop: (None, 0))
+        self.assertEqual([g["value"] for g in got], [713])
+
+    def test_tree_panel_total_is_not_a_pickup(self):
+        import numpy as np
+        img = np.zeros((400, 900, 3), np.uint8)
+        got = breach.read_popups(img, [self.box("Hiveblo0d:100,000", 200, 100)],
+                                 lambda crop: (None, 0))
+        self.assertEqual(got, [])
+
+
+class SafetyNetTests(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        from pathlib import Path
+        self.tmp = tempfile.TemporaryDirectory()
+        self.br = breach.BreachState({}, path=Path(self.tmp.name) / "b.json")
+        self.br.set_auto(True, 0)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_the_reported_double_1560(self):
+        # first seen, then lost for longer than GONE_SECONDS, then seen again higher up
+        self.br.add([r(1560, 0.85, y=300)], 1.0)
+        self.br.settle(2.5)                          # counted once here
+        self.br.add([r(1560, 0.83, y=280), r(1560, 0.85, y=280)], 2.6)
+        self.br.add([r(1560, 0.85, y=265)], 3.0)
+        self.br.settle(6)
+        self.assertEqual((self.br.run_total, self.br.run_count), (1560, 1))
+        self.assertIn("seen again", self.br.ignored[-1][2])
+
+    def test_one_weak_reading_is_left_out(self):
+        self.br.add([r(11, 0.45)], 1.0)
+        self.br.settle(3)
+        self.assertEqual(self.br.run_total, 0)
+        self.assertEqual(self.br.ignored[-1][2], "one weak reading")

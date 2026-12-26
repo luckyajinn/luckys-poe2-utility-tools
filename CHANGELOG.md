@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.6.6
+- Breach tracking only counts "+number Hiveblood": the word Hiveblood must be
+  found with a "+number" right before its icon (the + sign is checked too).
+  A "+number" without the word, like a gold pickup, is never counted. When
+  the OCR joins the word to a loot label that pickup is missed rather than
+  guessed.
+- Fixed: one popup could count twice when it was lost for a moment between
+  reads. A popup like one just counted, in the same place and no lower, is
+  taken as that one again.
+- A popup needs a minimum combined confidence: one weak reading (an 11 read
+  off a screenshot at 0.45) no longer counts. The debug window says why each
+  left-out popup was not counted.
+
 ## 1.6.5
 - Fixed: Breach tracking counted gold pickups ("+4,656 Gold") as Hiveblood.
   A "+number" with the word Gold beside it is left out, and the screen text

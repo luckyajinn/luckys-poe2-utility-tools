@@ -423,9 +423,10 @@ def breach_report(br, now=None):
                 "its text. A popup counts once when it fades, with the number its readings "
                 "support best.", reads),
         section("BREACH-IGNORED", f"Left out ({len(br.ignored)})",
-                "Popups whose best reading was a single digit, most likely gold or a bit "
-                "of another popup. Hiveblood comes in hundreds.",
-                [row(f"{clock(t)}  {v}", tone="dim") for t, v in reversed(br.ignored)]),
+                "Popups not counted, and why: a single digit (gold or a bit of another "
+                "popup), one weak reading, or the popup just counted seen again.",
+                [row(f"{clock(e[0])}  {e[1]:,}" + (f": {e[2]}" if len(e) > 2 else ""), tone="dim")
+                 for e in reversed(br.ignored)]),
         section("BREACH-AREA", "Area read",
                 "The middle of the game window, around your character: 28% to 72% across, "
                 "10% to 58% down. Popups outside it are not seen.",
