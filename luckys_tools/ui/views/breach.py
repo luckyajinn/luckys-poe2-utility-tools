@@ -23,7 +23,7 @@ class BreachView(View):
     title = "Breach"
     short = "BR"
     tile_action = "br_auto"
-    keys = (("br_auto", "track on/off"), ("br_reset", "new session"))
+    keys = (("br_auto", "track"), ("br_tree", "read tree"), ("br_reset", "new session"))
 
     # -------------------------------------------------------- tile and status
 
@@ -32,6 +32,8 @@ class BreachView(View):
         if br.auto:
             rate = br.per_hour(now)
             sub = f"{short_num(int(rate))}/h" if rate else f"{br.run_count} pickups"
+            if br.paused:
+                sub = "paused"
             return {"head": f"+{short_num(br.run_total)}", "sub": sub, "state": "go"}
         if br.session_total:
             return {"head": short_num(br.session_total), "sub": "session, off", "state": "off"}
@@ -41,6 +43,8 @@ class BreachView(View):
         br = self.app.br
         if br.error:
             return "TRACKING OFF", P["wait"]
+        if br.auto and br.paused:
+            return "PAUSED: GAME NOT IN FRONT", P["wait"]
         return ("TRACKING" if br.auto else "OFF"), (P["go"] if br.auto else P["dim"])
 
     # -------------------------------------------------------- flyout
@@ -78,10 +82,26 @@ class BreachView(View):
                      wraplength=fly.wrap).pack(fill="x", pady=(0, self.px(4)))
 
         last = tuple(tuple(p) for p in br.pickups[-5:])
-        if self.rebuild("sub", ("br-sub", br.session_total, last, self.hk("br_reset"))):
+        bal = br.balance()
+        tree_sig = (bal, br.tree and br.tree["time"], self.hk("br_tree"))
+        if self.rebuild("sub", ("br-sub", br.session_total, last, self.hk("br_reset"), tree_sig)):
             sub = fly.sub
             clear(sub)
             tk.Frame(sub, bg=P["line"], height=1).pack(fill="x", pady=(self.px(6), 0))
+            row = tk.Frame(sub, bg=bg)
+            row.pack(fill="x", pady=(self.px(4), 0))
+            tk.Label(row, text="Hiveblood now", bg=bg, fg=P["dim"],
+                     font=font(9)).pack(side="left")
+            if bal:
+                when = time.strftime("%H:%M", time.localtime(br.tree["time"]))
+                tk.Label(row, text=f"about {bal[0]:,}", bg=bg, fg=P["go"],
+                         font=font(9, "bold")).pack(side="right")
+                tk.Label(sub, text=f"Tree showed {br.tree['value']:,} at {when}, "
+                                   f"+{bal[1]:,} picked up since.", bg=bg, fg=P["faint"],
+                         font=font(8), anchor="w").pack(fill="x")
+            else:
+                tk.Label(row, text=f"open the Genesis Tree, press {self.hk('br_tree')}",
+                         bg=bg, fg=P["faint"], font=font(8)).pack(side="right")
             row = tk.Frame(sub, bg=bg)
             row.pack(fill="x", pady=(self.px(4), 0))
             tk.Label(row, text="Session", bg=bg, fg=P["dim"], font=font(9)).pack(side="left")

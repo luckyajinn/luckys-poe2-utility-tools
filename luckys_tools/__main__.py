@@ -52,7 +52,13 @@ def test_breach(folder):
         bad += bool(got) and got != [want]
         read += got == [want]
         print(f"{f.name}: want {want}, got {got or 'nothing (missed)'}")
-    print(f"{read} of {len(files)} read, {bad} wrong")
+    from .breach import parse_tree
+    for f in sorted(Path(folder).glob("tree_*.png")):
+        want = int(f.stem.split("_")[1])
+        got = parse_tree(ocr_boxes(np.asarray(load_image(str(f)))[..., :3]))
+        bad += got != want
+        print(f"{f.name}: want tree {want}, got {got}")
+    print(f"{read} of {len(files)} popups read, {bad} wrong")
     return 1 if bad or not read else 0
 
 

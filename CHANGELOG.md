@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.7.0
+- Breach tracking reads only the game window, and only while the game is the
+  window in front. Text in a browser, Discord or chat (even over the game)
+  is never read; the tile says "paused" while another window is in front.
+- Starting Hiveblood from the Genesis Tree: with Breach selected, open the
+  tree and press F11. The flyout shows Hiveblood now: the tree's balance plus
+  every pickup counted since. If the tree is open while tracking, it is read
+  by itself.
+
 ## 1.6.6
 - Breach tracking only counts "+number Hiveblood": the word Hiveblood must be
   found with a "+number" right before its icon (the + sign is checked too).

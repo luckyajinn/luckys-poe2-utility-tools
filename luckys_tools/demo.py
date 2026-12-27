@@ -214,6 +214,7 @@ def fill_breach(app, now):
                ["+" + f"{v:,}", "Hiveblood"])
         br.settle(t + 2)
     br.last_found = now
+    br.set_tree(100000, now - 690)
     from .debuginfo import breach_report
     app.debug.add(breach_report(br, now))
     app.show("br")

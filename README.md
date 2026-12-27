@@ -96,6 +96,7 @@ see exactly what it captured.
 | F10 | Exchange: log filled orders (press again to log the ticked ones) |
 | F11 | Exchange: read the open stash tab |
 | F10 | Breach: Hiveblood tracking on or off (with Breach selected) |
+| F11 | Breach: read the Hiveblood total on the Genesis Tree (with Breach selected) |
 | Ctrl+F5 | open or close the debug window (fixed) |
 
 Keys only work while the window is shown (F6 or the tray brings it back),
@@ -213,6 +214,13 @@ adds up the **+1,402 Hiveblood** popups. The BR tile shows this run's total
 and Hiveblood per hour; the flyout shows the session total and the last
 pickups. Press F10 again to stop; it also stops by itself after 10 minutes
 with no Hiveblood. **F2** on the Breach view starts a new session.
+
+Tracking reads only the game window, and only while the game is in front:
+a browser or chat over the game is never read (the tile says "paused").
+
+**Starting amount:** open the Genesis Tree and press **F11** with Breach
+selected. The flyout then shows Hiveblood now: the tree's balance plus every
+pickup counted since. Read the tree again after spending Hiveblood.
 
 Only "+number Hiveblood" counts: the word must be found next to the number,
 so gold and other popups are never counted. The total is close, not exact.

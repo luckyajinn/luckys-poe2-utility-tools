@@ -73,6 +73,7 @@ DEFAULT_CONFIG = {
         "cx_stash": "<f11>",
         "br_auto": "<f10>",      # shared with cx_log: acts on the view on screen
         "br_reset": "<f2>",      # shared: acts on the view on screen
+        "br_tree": "<f11>",      # shared with cx_stash: acts on the view on screen
     },
 }
 
@@ -91,6 +92,7 @@ HOTKEY_LABELS = {
     "cx_stash": "Exchange: read a stash tab",
     "br_auto": "Breach: track Hiveblood on/off",
     "br_reset": "Breach: new session",
+    "br_tree": "Breach: read Hiveblood on the Genesis Tree",
 }
 
 
@@ -312,6 +314,34 @@ def game_window_center():
     except Exception:
         pass
     return None
+
+
+def game_window():
+    """The game window on Windows: {"rect": (left, top, width, height) of its
+    client area on screen, "front": True when it is the window in front}, or
+    None when it cannot be found (not Windows, game not running)."""
+    try:
+        import ctypes
+        from ctypes import wintypes
+        user32 = ctypes.windll.user32
+        hwnd = 0
+        for title in GAME_TITLES:
+            hwnd = user32.FindWindowW(None, title)
+            if hwnd:
+                break
+        if not hwnd or user32.IsIconic(hwnd):
+            return None if not hwnd else {"rect": None, "front": False}
+        r = wintypes.RECT()
+        if not user32.GetClientRect(hwnd, ctypes.byref(r)):
+            return None
+        pt = wintypes.POINT(0, 0)
+        user32.ClientToScreen(hwnd, ctypes.byref(pt))
+        fg = user32.GetForegroundWindow()
+        GA_ROOTOWNER = 3
+        front = bool(fg) and (fg == hwnd or user32.GetAncestor(fg, GA_ROOTOWNER) == hwnd)
+        return {"rect": (pt.x, pt.y, r.right - r.left, r.bottom - r.top), "front": front}
+    except Exception:
+        return None
 
 
 def pick_monitor(mons, monitor, center=None):

@@ -177,6 +177,23 @@ def read_popups(img, boxes, reader):
     return out
 
 
+TREE_RE = re.compile(r"hive\s*b\w*\s*[:;.]?\s*(\d[\d,.\s]*)", re.I)
+
+
+def parse_tree(boxes):
+    """The Hiveblood balance on the Genesis Tree panel ("Hiveblood: 100,000"),
+    or None. A popup ("+713 Hiveblood") has the number before the word, so it
+    never matches."""
+    for b in boxes:
+        text = b["text"].replace("0d", "od").replace("O", "o")
+        m = TREE_RE.search(text)
+        if m and "+" not in text[:m.start()]:
+            digits = re.sub(r"[^0-9]", "", m.group(1))
+            if digits:
+                return int(digits)
+    return None
+
+
 def related(a, b):
     """Could two readings be the same number? Equal, one digit different, or
     one is part of the other (digits lost at an edge or as it faded)."""
@@ -254,6 +271,9 @@ class BreachState:
         self.session_total = int(d.get("session_total") or 0)
         self.session_start = float(d.get("session_start") or time.time())
         self.pickups = [p for p in d.get("pickups", []) if isinstance(p, list) and len(p) == 2]
+        tree = d.get("tree")
+        self.tree = tree if isinstance(tree, dict) and "value" in tree else None
+        self.paused = False       # the game is not the window in front: nothing is read
         self.auto = False
         self.run_total = 0
         self.run_start = None
@@ -269,7 +289,7 @@ class BreachState:
         try:
             save_json(self.path, {"session_total": self.session_total,
                                   "session_start": self.session_start,
-                                  "pickups": self.pickups[-300:]})
+                                  "pickups": self.pickups[-300:], "tree": self.tree})
         except OSError:
             pass
 
@@ -356,6 +376,19 @@ class BreachState:
     def waiting(self):
         """True while a popup is on screen: read again right away."""
         return bool(self.open)
+
+    def set_tree(self, value, now):
+        """The Genesis Tree showed this balance: the start for the estimate."""
+        self.tree = {"value": int(value), "time": now}
+        self.save()
+
+    def balance(self):
+        """(estimated Hiveblood now, picked up since the tree was read), or None:
+        the tree's balance plus every pickup counted after it was read."""
+        if not self.tree:
+            return None
+        since = sum(v for t, v in self.pickups if t >= self.tree["time"])
+        return self.tree["value"] + since, since
 
     def per_hour(self, now):
         if not self.run_start or now - self.run_start < 60:

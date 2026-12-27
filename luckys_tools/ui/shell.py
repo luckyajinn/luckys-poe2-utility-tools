@@ -668,6 +668,8 @@ class App:
                 self.events.put(("cx_stash", self.read_stash_tab()))
             elif action == "br_read":
                 self.events.put(("br_found",) + self.read_breach())
+            elif action == "br_tree":
+                self.events.put(("br_tree", self.read_tree()))
             else:
                 if isinstance(img, Exception):
                     raise img
@@ -686,10 +688,18 @@ class App:
                     self.debug.add(logbook_report(panel, boxes=boxes))
                 self.events.put(("lb_panel", panel, action == "lb_read"))
         except ValueError as exc:
+            if action.startswith("br"):
+                if action == "br_tree":
+                    self.events.put(("br_error", str(exc)))
+                return
             kind = "cx_error" if action.startswith("cx") else "lb_none"
             self.debug.failed(action, str(exc), started)
             self.events.put((kind, str(exc), action == "lb_read"))
         except Exception as exc:     # shown in the window, never crashes the app
+            if action.startswith("br"):
+                if action == "br_tree":                 # a tracking read just tries again
+                    self.events.put(("br_error", f"Read failed: {exc}"))
+                return
             kind = "cx_error" if action.startswith("cx") else "lb_none"
             self.debug.failed(action, f"Read failed: {exc}", started)
             self.events.put((kind, f"Read failed: {exc}", True))
@@ -805,9 +815,16 @@ class App:
     def read_breach(self):
         """One look at the area above the character for Hiveblood popups.
         Returns ([readings], [texts seen near them])."""
-        from ..breach import area_box, hiveblood_boxes, read_popups
-        from ..core import read_number_scored
-        img, _area = self.grab(int(self.cfg["monitor"]))
+        from ..breach import area_box, hiveblood_boxes, parse_tree, read_popups
+        from ..core import game_window, read_number_scored
+        gw = game_window()
+        if gw is not None and not (gw["front"] and gw["rect"]):
+            return [], [], None            # the game is not in front: read nothing
+        if gw:                             # the game window only, never the rest of the screen
+            gx, gy, gw_, gh = gw["rect"]
+            img, _area = self.grab(0, {"left": gx, "top": gy, "width": gw_, "height": gh})
+        else:
+            img, _area = self.grab(int(self.cfg["monitor"]))
         x0, y0, x1, y1 = area_box(img.shape[1], img.shape[0])
         part = img[y0:y1, x0:x1]
         boxes = ocr_boxes(part)
@@ -815,7 +832,25 @@ class App:
         words = hiveblood_boxes(boxes)
         texts = [b["text"] for b in boxes if words and any(
             abs(b["yc"] - w["yc"]) < 2 * (w["y1"] - w["y0"]) for w in words)]
-        return found, texts
+        return found, texts, parse_tree(boxes)
+
+    def read_tree(self):
+        """The Genesis Tree's Hiveblood balance, from the game window."""
+        from ..breach import parse_tree
+        from ..core import game_window
+        gw = game_window()
+        if gw and gw["rect"]:
+            gx, gy, w, h = gw["rect"]
+            img, _area = self.grab(0, {"left": gx, "top": gy, "width": w, "height": h})
+        else:
+            img, _area = self.grab(int(self.cfg["monitor"]))
+        boxes = ocr_boxes(img)
+        value = parse_tree(boxes)
+        if value is None:
+            save_debug("tree", img, boxes, "no Hiveblood balance found")
+            raise ValueError("Genesis Tree not found. Open the tree so its Hiveblood total "
+                             "shows, then press the key again.")
+        return value
 
     def debug_breach(self, now):
         from ..debuginfo import breach_report
@@ -921,7 +956,11 @@ class App:
         if self.br.auto and not self.busy and not self.demo and \
                 now - self.last_breach >= float(self.cfg.get("breach_interval_seconds") or 0.5):
             self.last_breach = now
-            self.start_read("br_read")
+            from ..core import game_window
+            gw = game_window()
+            self.br.paused = gw is not None and not gw["front"]
+            if not self.br.paused:             # only while the game is the window in front
+                self.start_read("br_read")
 
         self.poll_price_check(now)
         self.poll_ritual(now)
@@ -1072,8 +1111,19 @@ class App:
                             "go", 8)
             self.views["cx"].tab = "trades"
             self.flash("cx", now)
+        elif kind == "br_error":
+            self.say_banner(ev[1], "bad", 8)
+            self.open_flyout("br")
+        elif kind == "br_tree":
+            self.br.set_tree(ev[1], now)
+            self.say_banner(f"Genesis Tree: {ev[1]:,} Hiveblood. Pickups are added from now.",
+                            "go", 6)
+            self.flash("br", now)
+            self.debug_breach(now)
         elif kind == "br_found":
-            readings, texts = ev[1], ev[2]
+            readings, texts, tree = ev[1], ev[2], ev[3]
+            if tree is not None and (not self.br.tree or self.br.tree["value"] != tree):
+                self.br.set_tree(tree, now)    # the tree was open while tracking
             if self.br.auto:
                 counted = self.br.add(readings, now, texts)
                 if counted:

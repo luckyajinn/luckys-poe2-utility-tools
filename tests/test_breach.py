@@ -207,3 +207,27 @@ class SafetyNetTests(unittest.TestCase):
         self.br.settle(3)
         self.assertEqual(self.br.run_total, 0)
         self.assertEqual(self.br.ignored[-1][2], "one weak reading")
+
+
+class TreeTests(unittest.TestCase):
+    def test_parse_tree(self):
+        def b(t):
+            return {"text": t}
+        self.assertEqual(breach.parse_tree([b("THE GENESIS TREE"), b("Hiveblo0d:100,000")]), 100000)
+        self.assertEqual(breach.parse_tree([b("Hiveblood: 2,450")]), 2450)
+        self.assertIsNone(breach.parse_tree([b("+713 Hiveblood")]))
+        self.assertIsNone(breach.parse_tree([b("Hiveblood")]))
+
+    def test_balance_adds_pickups_after_the_tree_read(self):
+        import tempfile
+        from pathlib import Path
+        br = breach.BreachState({}, path=Path(tempfile.mkdtemp()) / "b.json")
+        br.set_auto(True, 0)
+        br.add([r(500)], 1)
+        br.settle(3)                       # before the tree read: not added
+        br.set_tree(100000, 10)
+        br.add([r(713)], 11)
+        br.settle(14)
+        self.assertEqual(br.balance(), (100713, 713))
+        again = breach.BreachState({}, path=br.path)
+        self.assertEqual(again.balance(), (100713, 713))
