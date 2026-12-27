@@ -393,16 +393,23 @@ def mask_rects(img, area, rects):
 
 _ocr_engine = None
 _ocr_lock = __import__("threading").Lock()
+# Breach tracking reads all the time, so it gets its own engine on one CPU
+# thread: the default spreads each read over every core and can cost a
+# CPU-heavy game 40 to 50% of its CPU time. Popup crops are small, so one
+# thread reads them as fast. Key reads (F1, F10, F11) keep the full engine.
+_lean_engine = None
+_lean_lock = __import__("threading").Lock()
 
 
 def ocr_ready():
     return _ocr_engine is not None
 
 
-def ocr_boxes(img):
-    """Return a list of dicts: text, x0, y0, x1, y1, xc, yc."""
-    with _ocr_lock:                  # one OCR at a time across threads
-        result, _ = _engine()(img)
+def ocr_boxes(img, lean=False):
+    """Return a list of dicts: text, x0, y0, x1, y1, xc, yc.
+    lean=True uses the one-thread engine (Breach tracking)."""
+    with (_lean_lock if lean else _ocr_lock):    # one OCR at a time per engine
+        result, _ = _engine(lean)(img)
     boxes = []
     for pts, text, _score in result or []:
         xs = [p[0] for p in pts]
@@ -413,19 +420,33 @@ def ocr_boxes(img):
     return boxes
 
 
-def _engine():
-    global _ocr_engine
+def _engine(lean=False):
+    global _ocr_engine, _lean_engine
+    from rapidocr_onnxruntime import RapidOCR
+    if lean:
+        if _lean_engine is None:
+            try:
+                _lean_engine = RapidOCR(intra_op_num_threads=1, inter_op_num_threads=1)
+            except TypeError:            # older RapidOCR without the setting
+                _lean_engine = _engine()
+        return _lean_engine
     if _ocr_engine is None:
-        from rapidocr_onnxruntime import RapidOCR
         _ocr_engine = RapidOCR()
     return _ocr_engine
 
 
-def _recognizer():
+def release_lean():
+    """Free the tracking engine's memory once tracking is off."""
+    global _lean_engine
+    with _lean_lock:
+        _lean_engine = None
+
+
+def _recognizer(lean=False):
     """The text recognizer alone (no detection). RapidOCR 1.2 calls it
     text_recognizer, 1.3 and later text_rec; both take a list of images and
     return ([(text, score)], seconds)."""
-    eng = _engine()
+    eng = _engine(lean)
     rec = getattr(eng, "text_rec", None) or getattr(eng, "text_recognizer", None)
     if rec is None:
         raise RuntimeError("This RapidOCR version has no text recognizer")
@@ -453,7 +474,7 @@ def read_number(crop, light=170):
     return read_number_scored(crop, light)[0]
 
 
-def read_number_scored(crop, light=170):
+def read_number_scored(crop, light=170, lean=False):
     """(number, confidence 0..1) for light text on a small crop, or (None, 0).
 
     The crop is read three ways (once, three times and five times side by
@@ -484,8 +505,8 @@ def read_number_scored(crop, light=170):
     votes, scores = {}, {}
     for copies, parts in tries:
         img = np.ascontiguousarray(np.hstack(copies))
-        with _ocr_lock:
-            out, _ = _recognizer()([img])
+        with (_lean_lock if lean else _ocr_lock):
+            out, _ = _recognizer(lean)([img])
         text = re.sub(r"[^0-9]", "", out[0][0] if out else "")
         n = len(text)
         if n and n % parts == 0 and text == text[:n // parts] * parts:

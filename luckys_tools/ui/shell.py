@@ -73,6 +73,7 @@ class App:
         self.br = BreachState(cfg, None if not demo else __import__("pathlib").Path(
             __import__("tempfile").mkdtemp(prefix="luckys_demo_")) / "breach.json")
         self.last_breach = 0.0
+        self.lean_loaded = False
         self.prices = Prices(cfg)
         self.rt = RitualState(cfg, self.prices)
         if demo:
@@ -827,8 +828,8 @@ class App:
             img, _area = self.grab(int(self.cfg["monitor"]))
         x0, y0, x1, y1 = area_box(img.shape[1], img.shape[0])
         part = img[y0:y1, x0:x1]
-        boxes = ocr_boxes(part)
-        found = read_popups(part, boxes, read_number_scored)
+        boxes = ocr_boxes(part, lean=True)
+        found = read_popups(part, boxes, lambda c: read_number_scored(c, lean=True))
         words = hiveblood_boxes(boxes)
         texts = [b["text"] for b in boxes if words and any(
             abs(b["yc"] - w["yc"]) < 2 * (w["y1"] - w["y0"]) for w in words)]
@@ -947,6 +948,10 @@ class App:
             self.last_auto = now
             self.start_read("lb_auto_read")
 
+        if not self.br.auto and self.lean_loaded and not self.busy:
+            from ..core import release_lean
+            release_lean()                     # tracking is off: free its OCR engine
+            self.lean_loaded = False
         if self.br.auto_expired(now):
             self.br.set_auto(False)
             self.br.error = "Tracking turned off after no Hiveblood for a while."
@@ -960,6 +965,7 @@ class App:
             gw = game_window()
             self.br.paused = gw is not None and not gw["front"]
             if not self.br.paused:             # only while the game is the window in front
+                self.lean_loaded = True
                 self.start_read("br_read")
 
         self.poll_price_check(now)

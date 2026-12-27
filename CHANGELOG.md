@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.7.1
+- Breach tracking is much lighter on the game: it reads with its own OCR on
+  one CPU thread instead of every core. In a test with a CPU-heavy load on a
+  4-core machine, the load lost about 10% while tracking, against 41 to 49%
+  before; popup reads are just as fast (about 0.6 s). F1, F10 and F11 keep
+  full speed. The tracking engine adds about 11 MB and is freed when
+  tracking stops.
+
 ## 1.7.0
 - Breach tracking reads only the game window, and only while the game is the
   window in front. Text in a browser, Discord or chat (even over the game)
