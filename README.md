@@ -80,6 +80,15 @@ see exactly what it captured.
   happened, for example `Read 0:04 ago`, `No read`, `NEW BOOK`, `SEEN BEFORE`,
   `NO PANEL` or `LOADING OCR`.
 
+## Choose your tools
+
+Setup asks which tools you want: Exchange, Expedition logbook and Breach (all
+ticked by default). Only those get a tile, keys and Settings. Change it any
+time in **Settings, Tools**. The download is the same size either way: the
+overlay, Python and the OCR that every tool shares are nearly all of it.
+For a scripted install: `LuckysPOE2UtilityTools-Setup.exe /VERYSILENT /TOOLS=cx,br`
+(cx Exchange, lb Expedition logbook, br Breach).
+
 ## All keys
 
 | Key | Action |

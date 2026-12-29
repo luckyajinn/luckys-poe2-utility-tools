@@ -25,6 +25,7 @@ DEFAULT_CONFIG = {
     "opacity": 0.95,
     "expanded": False,
     "start_hidden": False,
+    "tools": {"cx": True, "lb": True, "br": True},   # tools shown; the installer sets these
     "show_ritual": False,         # Ritual tool hidden while it is reworked (no setting for now)
     "hide_from_capture": False,  # True: keep the overlay out of all screenshots and recordings
     "capture_shown_moved": False,  # before 1.6.3 the overlay was hidden from screenshots
@@ -149,6 +150,18 @@ def load_config():
     cfg["hotkeys"].update({k: v for k, v in hotkeys.items()
                            if k in cfg["hotkeys"] and isinstance(v, str) and v
                            and not is_debug_hotkey(v)})
+    tools = cfg.get("tools") if isinstance(cfg.get("tools"), dict) else {}
+    cfg["tools"] = {k: bool(tools.get(k, True)) for k in TOOL_KEYS}
+    try:                              # tools picked in Setup, applied once
+        if INSTALL_TOOLS_PATH.exists():
+            picked = tools_from_text(INSTALL_TOOLS_PATH.read_text(encoding="utf-8"))
+            if picked:
+                cfg["tools"] = picked
+            INSTALL_TOOLS_PATH.unlink()
+    except OSError:
+        pass
+    if not any(cfg["tools"].values()):
+        cfg["tools"] = {k: True for k in TOOL_KEYS}
     if not cfg.get("capture_shown_moved"):
         cfg["hide_from_capture"] = False   # screenshots of the tool help report problems
         cfg["capture_shown_moved"] = True
@@ -162,12 +175,34 @@ def load_config():
         if cfg.get("monitor") == 1:
             cfg["monitor"] = 0
         cfg["monitor_auto_migrated"] = True
-    save_json(CONFIG_PATH, cfg)
+    save_config(cfg)
     return cfg
+
+
+TOOL_KEYS = ("cx", "lb", "br")
+TOOL_NAMES = {"cx": "Exchange", "lb": "Expedition logbook", "br": "Breach"}
+INSTALL_TOOLS_PATH = DATA_DIR / "install_tools.txt"    # written by Setup: the tools picked
+TOOLS_SELECTED_PATH = DATA_DIR / "tools_selected.txt"  # read by Setup: ticks for a reinstall
+
+
+def tools_from_text(text):
+    """'cx,br' -> {'cx': True, 'lb': False, 'br': True}; None if no tool is named."""
+    picked = {k for k in re.split(r"[\s,;]+", text.strip().lower()) if k in TOOL_KEYS}
+    return {k: k in picked for k in TOOL_KEYS} if picked else None
+
+
+def tool_on(cfg, key):
+    """Is this tool turned on? Anything that is not one of the three tools is."""
+    return key not in TOOL_KEYS or bool(cfg.get("tools", {}).get(key, True))
 
 
 def save_config(cfg):
     save_json(CONFIG_PATH, cfg)
+    try:                              # so a reinstall starts with the same tools ticked
+        TOOLS_SELECTED_PATH.write_text(
+            ",".join(k for k in TOOL_KEYS if tool_on(cfg, k)), encoding="utf-8")
+    except OSError:
+        pass
 
 
 def hotkey_conflicts(hotkeys):

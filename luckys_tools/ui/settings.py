@@ -10,8 +10,8 @@ import threading
 import tkinter as tk
 
 from .. import __version__
-from ..core import (DATA_DIR, HOTKEY_LABELS, RUMOURS_PATH, hotkey_conflicts, hotkey_label,
-                    is_debug_hotkey)
+from ..core import (DATA_DIR, HOTKEY_LABELS, RUMOURS_PATH, TOOL_KEYS, TOOL_NAMES,
+                    hotkey_conflicts, hotkey_label, is_debug_hotkey, tool_on)
 from .theme import P, THEMES, current, font, mono
 from .views.logbook import GRADE_SOURCE
 from .widgets import clear, open_path, set_icon
@@ -66,8 +66,9 @@ class ThinScroll:
 class Settings:
     """Changes apply and save as soon as you make them."""
 
-    TOPICS = ("General", "Exchange", "Logbook", "Breach", "Ritual", "Hotkeys", "Files",
-              "Updates")
+    TOPICS = ("General", "Tools", "Exchange", "Logbook", "Breach", "Ritual", "Hotkeys",
+              "Files", "Updates")
+    TOPIC_TOOL = {"Exchange": "cx", "Logbook": "lb", "Breach": "br"}
 
     def __init__(self, app):
         self.app = app
@@ -104,10 +105,12 @@ class Settings:
         self.rule(body)
         builders = {"General": self.build_general, "Exchange": self.build_exchange,
                     "Logbook": self.build_logbook, "Breach": self.build_breach,
+                    "Tools": self.build_tools,
                     "Ritual": self.build_ritual,
                     "Hotkeys": self.build_hotkeys, "Files": self.build_files,
                     "Updates": self.build_updates}
-        topics = [t for t in self.TOPICS if t != "Ritual" or self.app.cfg.get("show_ritual")]
+        topics = [t for t in self.TOPICS if (t != "Ritual" or self.app.cfg.get("show_ritual"))
+                  and tool_on(self.app.cfg, self.TOPIC_TOOL.get(t, ""))]
         for topic in topics:
             self.topic_row(topic)
             panel = self.panels[topic] = tk.Frame(body, bg=P["panel"])
@@ -260,7 +263,8 @@ class Settings:
         boff = (f"off after {num(cfg['breach_off_minutes'])} quiet minutes"
                 if cfg["breach_off_minutes"] else "never turns off")
         breach = f"Read every {num(cfg['breach_interval_seconds'])} s, {boff}"
-        return {"General": general, "Exchange": exchange, "Logbook": logbook,
+        tools = ", ".join(TOOL_NAMES[k] for k in TOOL_KEYS if tool_on(cfg, k))
+        return {"General": general, "Tools": tools, "Exchange": exchange, "Logbook": logbook,
                 "Breach": breach,
                 "Ritual": ritual, "Hotkeys": self.hotkey_summary(hk),
                 "Files": "Edit grades, open data folder, reset position",
@@ -399,20 +403,27 @@ class Settings:
         e.bind("<Return>", apply)
         e.bind("<FocusOut>", apply)
 
-    def toggle(self, label, helper, key, after=None):
-        """A check box on the right. Clicking anywhere on the row flips it."""
+    def toggle(self, label, helper, key, after=None, get=None, put=None):
+        """A check box on the right. Clicking anywhere on the row flips it.
+        get() and put(value) replace reading and writing cfg[key]; put may
+        return False to refuse the change."""
         row = self.field(label, helper)
         box = tk.Label(row, text="", width=2, font=font(8, "bold"), cursor="hand2",
                        highlightthickness=1)
         box.pack(side="right")
+        get = get or (lambda: bool(self.app.cfg[key]))
 
         def paint():
-            on = bool(self.app.cfg[key])
+            on = bool(get())
             box.config(text="\u2713" if on else "", bg=P["accent"] if on else P["field"],
                        fg=P["ink"], highlightbackground=P["accent"] if on else P["faint"])
 
         def flip(_e=None):
-            self.app.cfg[key] = not bool(self.app.cfg[key])
+            if put:
+                if put(not get()) is False:
+                    return
+            else:
+                self.app.cfg[key] = not bool(self.app.cfg[key])
             self.app.save()
             paint()
             if after:
@@ -484,6 +495,29 @@ class Settings:
                 b.bind("<Button-1>", lambda e, n=name: self.win.after(
                     10, lambda: self.app.apply_theme(n)))
 
+    def build_tools(self):
+        app = self.app
+        about = {"cx": "Loop rates, trade log, stash value.",
+                 "lb": "Logbook rumour grades and auto read.",
+                 "br": "Hiveblood tracking and the Genesis Tree balance."}
+
+        def put(key):
+            def set_on(on):
+                tools = app.cfg["tools"]
+                if not on and sum(tools.values()) <= 1:
+                    self.say("At least one tool stays on.", P["wait"])
+                    return False
+                tools[key] = on
+                return True
+            return set_on
+
+        for key in TOOL_KEYS:
+            self.toggle(TOOL_NAMES[key], about[key], None, after=app.tools_changed,
+                        get=lambda k=key: app.cfg["tools"][k], put=put(key))
+        self.note("A tool you turn off loses its tile, its Settings topic and its keys, and "
+                  "does nothing in the background. Its data is kept, so turning it back on "
+                  "picks up where you left off.")
+
     def build_exchange(self):
         self.number("Rates stay fresh for", "Seconds before a rate you read expires.",
                     "max_age_seconds", int, 10, 3600)
@@ -522,6 +556,8 @@ class Settings:
         px = self.app.px
         for action, label in HOTKEY_LABELS.items():
             if action.startswith("rt_") and not self.app.cfg.get("show_ritual"):
+                continue
+            if not tool_on(self.app.cfg, action[:2]):
                 continue
             row = tk.Frame(self.panel, bg=P["panel"])
             row.pack(fill="x", padx=(px(11), px(14)), pady=px(2))

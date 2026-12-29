@@ -40,6 +40,13 @@ jobs:
           $entries = @(Get-ChildItem HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall | Where-Object { (Get-ItemProperty $_.PSPath).DisplayName -like "Lucky's POE2*" })
           if ($entries.Count -ne 1) { throw "expected one Add/Remove Programs entry, found $($entries.Count)" }
           Remove-Item "$dir\data\keep.txt"
+          # Tool choice: a silent install with /TOOLS hands it to the app, which applies it once
+          Start-Process dist\LuckysPOE2UtilityTools-Setup.exe -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/DIR=$dir","/TOOLS=cx,br" -Wait
+          if ((Get-Content "$dir\data\install_tools.txt" -Raw).Trim() -ne "cx,br") { throw "Setup did not write the tool choice" }
+          Push-Location $dir
+          & .\python\python.exe -c "from luckys_tools.core import load_config, DATA_DIR; c = load_config(); assert c['tools'] == {'cx': True, 'lb': False, 'br': True}, c['tools']; assert not (DATA_DIR / 'install_tools.txt').exists(); assert (DATA_DIR / 'tools_selected.txt').read_text() == 'cx,br'; c['tools'] = {'cx': True, 'lb': True, 'br': True}; import luckys_tools.core as k; k.save_config(c); print('tool choice ok')"
+          if ($LASTEXITCODE -ne 0) { throw "tool choice check failed" }
+          Pop-Location
           Write-Host "upgrade over an existing install ok"
           Push-Location $dir
           & .\python\python.exe -c "import tkinter, mss, pynput, numpy, rapidocr_onnxruntime, pystray; from PIL import Image; pystray.Icon('t', Image.open('icon.ico')); tkinter.Tk().destroy(); print('bundled python ok')"

@@ -13,7 +13,7 @@ import tkinter as tk
 from collections import deque
 
 from .. import __version__
-from ..core import (DATA_DIR, DEBUG_HOTKEY, capture, mask_rects, clipboard_seq, cursor_pos, hotkey_label, is_windows,
+from ..core import (DATA_DIR, DEBUG_HOTKEY, TOOL_KEYS, capture, mask_rects, tool_on, clipboard_seq, cursor_pos, hotkey_label, is_windows,
                     ocr_boxes, resolve_hotkey, save_config)
 from ..exchange import ExchangeState, RateHistory, parse_exchange, region_from_boxes
 from ..breach import BreachState
@@ -128,6 +128,8 @@ class App:
         self.views = {"cx": ExchangeView(self), "lb": LogbookView(self), "br": BreachView(self),
                       "rt": RitualView(self), "pc": PriceView(self)}
         self.price = self.views["pc"]
+        if not tool_on(cfg, self.view):    # start on a tool that is turned on
+            self.view = self.active = self.first_tool()
 
         self.root = tk.Tk()
         self.root.title("Lucky's POE2 Utility Tools")
@@ -540,11 +542,46 @@ class App:
         return action[:2] == self.view
 
     def live_hotkeys(self):
-        """Binds in use: the Ritual keys only while the Ritual tool is shown."""
+        """Binds in use: none for a tool turned off in Settings, Tools, and the
+        Ritual keys only while the Ritual tool is shown."""
         hk = self.cfg["hotkeys"]
-        if self.cfg.get("show_ritual"):
-            return dict(hk)
-        return {a: k for a, k in hk.items() if not a.startswith("rt_")}
+        return {a: k for a, k in hk.items() if tool_on(self.cfg, a[:2])
+                and (self.cfg.get("show_ritual") or not a.startswith("rt_"))}
+
+    def first_tool(self):
+        return next((k for k in TOOL_KEYS if tool_on(self.cfg, k)), "cx")
+
+    def tools_changed(self):
+        """Settings, Tools changed: stop what a turned-off tool was doing, move
+        off its tile, and rebuild the window and Settings with the new set."""
+        if not tool_on(self.cfg, "lb") and self.lb.auto:
+            self.lb.set_auto(False)
+        if not tool_on(self.cfg, "br") and self.br.auto:
+            self.br.set_auto(False)
+        if not tool_on(self.cfg, self.view):
+            self.show(self.first_tool())
+        if self.active in TOOL_KEYS and not tool_on(self.cfg, self.active):
+            self.set_active(self.view)
+        self.sig.clear()
+        self.live = []
+        if not self.demo:
+            self.start_hotkeys()
+        if self.settings_win and self.settings_win.winfo_exists():
+            self.root.after(10, self.reopen_settings)   # after the click that got here
+
+    def reopen_settings(self, topic="Tools"):
+        """Build Settings again (its topics follow the tools turned on)."""
+        if not (self.settings_win and self.settings_win.winfo_exists()):
+            return
+        obj = getattr(self, "settings_obj", None)
+        if obj:
+            obj.cancel_rebind()
+        self.settings_win.destroy()
+        self.settings_win = None
+        self.open_settings()
+        obj = getattr(self, "settings_obj", None)
+        if obj and topic in obj.rows:
+            obj.open(topic)
 
     def stop_hotkeys(self):
         if self.hotkeys:

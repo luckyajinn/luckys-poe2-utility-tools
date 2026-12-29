@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.8.0
+- Choose your tools: Setup has a new page to pick Exchange, Expedition
+  logbook and Breach. Settings, Tools changes it later without installing
+  again. A tool that is off has no tile, no Settings topic, no keys and does
+  nothing in the background; its data is kept. At least one tool stays on.
+  Installing over an existing copy starts with its tools ticked; silent
+  installs (the updater) change nothing, or take /TOOLS=cx,lb,br.
+
 ## 1.7.1
 - Breach tracking is much lighter on the game: it reads with its own OCR on
   one CPU thread instead of every core. In a test with a CPU-heavy load on a

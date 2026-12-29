@@ -5,6 +5,7 @@ Flags: --expanded --logbook --ritual --chase --partial --error --seen --auto
 --confirm --run --trades (trade log states)
 --debug (debug window with a sample stash report)
 --breach (Hiveblood tracking with sample pickups)
+--tools cx,br (only these tools turned on, as if picked in Setup)
 """
 
 import time
@@ -43,6 +44,13 @@ def fill(app, argv):
         fill_debug(app, now)
     if "--breach" in argv:
         fill_breach(app, now)
+    if "--tools" in argv:
+        from .core import tools_from_text
+        i = argv.index("--tools")
+        picked = tools_from_text(argv[i + 1]) if i + 1 < len(argv) else None
+        if picked:
+            cfg["tools"] = picked
+            app.tools_changed()
 
     lb = app.lb
     books = [

@@ -18,7 +18,7 @@ ui/reuse.py). Live callables update clocks and bars without any redraw.
 
 import tkinter as tk
 
-from ...core import hotkey_label, ocr_ready
+from ...core import hotkey_label, ocr_ready, tool_on
 from ..theme import P, font
 from ..widgets import clear
 
@@ -54,8 +54,9 @@ class View:
     # -------------------------------------------------------- what a view supplies
 
     def visible(self, now):
-        """False hides the tile (the Price tile only shows while it has news)."""
-        return True
+        """False hides the tile (the Price tile only shows while it has news,
+        and a tool turned off in Settings, Tools has none)."""
+        return tool_on(self.cfg, self.key)
 
     def tile(self, now):
         """Dock tile summary: dict with
